@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 
 struct CodeHighlightFailurePolicy {
     static let maximumFailures = 4096

@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 
 public final class ModelPreviewAdmission {
     private let lock = NSLock()
