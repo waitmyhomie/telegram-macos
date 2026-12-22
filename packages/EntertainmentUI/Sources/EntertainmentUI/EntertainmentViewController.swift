@@ -418,7 +418,7 @@ public final class EntertainmentPanel: NSObject {
 
     private func updateTabsState() {
         let current = tabsTheme ?? presentation ?? theme
-        let backing = current.colors.background.usingColorSpace(.sRGB).map(LoomColorComponents.rgbRecord) ?? .null
+        let backing = current.colors.background.usingColorSpace(.sRGB).map { LoomColorComponents($0).rgbRecord } ?? .null
         panelScreen?.set("data", EntertainmentPanel.record(tabs: sections.map(\.state), backing: backing, overrideDark: presentation?.colors.isDark, dark: current.colors.isDark))
     }
 

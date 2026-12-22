@@ -401,8 +401,7 @@ public final class ChatHeaderDocumentView: NSObject, LoomRuntimeDelegate {
         updatePill(pill)
         if backgroundPresentation !== presentation {
             backgroundPresentation = presentation
-            let color = presentation.colors.background
-            barBackground = LoomColorComponents.rgbaList(color.usingColorSpace(.sRGB) ?? color)
+            barBackground = LoomColorComponents(presentation.colors.background).rgbaList
         }
         let chatTheme = presentation !== theme
         if let lastBarInput, lastBarInput == (bar, height, barBackground, chatTheme) {

@@ -124,10 +124,14 @@ public final class GiftAlbumAssets {
         chipImages.update(collections: items)
         giftCards.keep(keys)
         return ["linkPrefix": .string(context.meUrlPrefix), "inProfile": .bool(embedded), "liquidGlass": .bool(System.liquidGlass),
-                "profileCardColor": surface.map(LoomColorComponents.srgbaRecord) ?? .null,
-                "profileLabelColor": label.map(LoomColorComponents.srgbaRecord) ?? .null,
-                "accentColor": LoomColorComponents.srgbaRecord(theme.colors.accent.cgColor),
-                "themeTextColor": LoomColorComponents.srgbaRecord(theme.colors.text.cgColor)]
+                "profileCardColor": surface.map(Self.components) ?? .null,
+                "profileLabelColor": label.map(Self.components) ?? .null,
+                "accentColor": LoomColorComponents(theme.colors.accent).rgbaRecord,
+                "themeTextColor": LoomColorComponents(theme.colors.text).rgbaRecord]
+    }
+
+    private static func components(_ color: CGColor) -> Value {
+        (NSColor(cgColor: color).map { LoomColorComponents($0) } ?? LoomColorComponents(red: 0, green: 0, blue: 0, alpha: 0)).rgbaRecord
     }
 
     private struct GiftCardInput: Equatable {
