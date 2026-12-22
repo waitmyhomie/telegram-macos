@@ -33,8 +33,8 @@ public func PremiumBoardingFeaturesController(_ context: any AccountContextProto
         "data": .record([
             "width": .int(Int(frame.size.width)), "height": .int(Int(frame.size.height)), "initial": .string(value.rawValue),
             "accept": accept?.state ?? .null,
-            "text": .string(LoomColorHex.clampedSRGB(colors.text)),
-            "dots": .string(LoomColorHex.clampedSRGB(colors.grayIcon.withAlphaComponent(0.8))),
+            "text": .string(colors.text.loomSRGBHex(uppercase: false)),
+            "dots": .string(colors.grayIcon.withAlphaComponent(0.8).loomSRGBHex(uppercase: false)),
         ]),
     ]
     let controller = LoomScreens.make(

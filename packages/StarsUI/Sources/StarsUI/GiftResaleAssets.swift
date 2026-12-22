@@ -130,7 +130,7 @@ public final class GiftResaleAssets {
                 fields["image"] = .string(images.register(file, id: id))
             } else if let attribute = self.attributes[id] {
                 if let colors = MarketplaceAttributeImages.backdropColors(attribute) {
-                    fields["backdrop"] = .list(colors.map { .string(LoomColorHex.clampedSRGB($0)) })
+                    fields["backdrop"] = .list(colors.map { .string($0.loomSRGBHex(uppercase: false)) })
                 } else {
                     fields["image"] = .string(images.register(attribute, id: id))
                 }

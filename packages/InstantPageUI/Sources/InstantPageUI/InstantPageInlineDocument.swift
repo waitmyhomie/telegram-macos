@@ -22,7 +22,7 @@ struct InstantPageInlineDocument {
     }
 
     private static func hex(_ color: NSColor) -> Value {
-        .string(LoomColorHex.clampedSRGB(color, omittingOpaqueAlpha: true))
+        .string(LoomColorHex.omittingOpaqueAlpha(color.loomSRGBHex(uppercase: false)))
     }
 
     private static func colors(_ theme: InstantPageTheme) -> Value {
