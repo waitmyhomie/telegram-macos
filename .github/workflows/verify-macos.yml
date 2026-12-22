@@ -6,12 +6,13 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: xcode-27
+    runs-on: ${{ matrix.image }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
+        image: [xcode-27, macos-26]
+        suite:
           - {package: LoomTelegram, filter: SkinThemeKeysTests}
           - {package: LoomCompilerXPC, filter: SkinTests|Skin}
     steps:
@@ -19,5 +20,5 @@ jobs:
         with:
           persist-credentials: false
       - run: git submodule update --init --depth 1 -- packages/Loom
-      - run: swift --version && swift build --build-tests --package-path packages/${{ matrix.package }}
-      - run: swift test --skip-build --package-path packages/${{ matrix.package }} --filter '${{ matrix.filter }}'
+      - run: ls -d /Applications/Xcode*.app; swift --version && swift build --build-tests --package-path packages/${{ matrix.suite.package }}
+      - run: swift test --skip-build --package-path packages/${{ matrix.suite.package }} --filter '${{ matrix.suite.filter }}'
