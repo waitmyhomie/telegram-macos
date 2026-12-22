@@ -62,8 +62,8 @@ final class LoomSearchBand {
         field.style = .init(style?.search ?? presentation.search)
         field.clearAccessibilityLabel = localizedString("VoiceOver.Search.Clear")
         view.runtime.set("embedded", .bool(style != nil))
-        view.runtime.set("fill", .string(style?.background.flatMap { LoomColorHex.clampedSRGB($0.cgColor) } ?? ""))
-        view.runtime.set("ink", .string(style?.ink.flatMap { LoomColorHex.clampedSRGB($0.cgColor) } ?? ""))
+        view.runtime.set("fill", .string(style?.background?.loomHex(in: .sRGB, uppercase: false) ?? ""))
+        view.runtime.set("ink", .string(style?.ink?.loomHex(in: .sRGB, uppercase: false) ?? ""))
         view.updateNow()
         layoutEditor()
     }

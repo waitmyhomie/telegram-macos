@@ -5,6 +5,7 @@ import FeatureNavigation
 import InputDataUI
 import LoomCore
 import LoomTelegram
+import LoomUI
 import Postbox
 import SwiftSignalKit
 import LoomAppKit
@@ -92,7 +93,7 @@ extension GroupCallInvitationFacts {
          fields: ["kind": .string(kind == .add ? "add" : "invite"), "isConference": .bool(isConference), "canAddMembers": .bool(canAddMembers),
                   "hasPeer": .bool(rights.hasPeer), "mayAdd": .bool(rights.canAddMembers), "canMakeVoiceChat": .bool(rights.canMakeVoiceChat),
                   "hasAddress": .bool(rights.hasAddress), "isSupergroup": .bool(rights.isSupergroup), "unmutedForAll": .bool(rights.unmutedForAll),
-                  "managesLinks": .bool(rights.managesLinks), "linkColor": .string(LoomColorHex.clampedSRGB(theme.colors.accent, omittingOpaqueAlpha: true))],
+                  "managesLinks": .bool(rights.managesLinks), "linkColor": .string(LoomColorHex.omittingOpaqueAlpha(theme.colors.accent.loomSRGBHex(uppercase: false)))],
          icons: ["link": GroupCallTheme.invite_link, "listener": GroupCallTheme.invite_listener, "speaker": GroupCallTheme.invite_speaker])
     }
 

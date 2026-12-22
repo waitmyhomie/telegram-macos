@@ -74,7 +74,7 @@ public final class GiftCardsLoom {
                                 bare: option.nativeStarUniqueGift != nil && !option.showNumber, profile: option.nativeProfileGift != nil,
                                 preview: option.preview, transfer: option.transferable, grid: option.profileGrid,
                                 scale: Double(System.backingScale), now: Int(Date().timeIntervalSince1970))
-        fields.surface = surface.flatMap(LoomColorHex.clampedSRGB)
+        fields.surface = surface.flatMap { NSColor(cgColor: $0)?.loomHex(in: .sRGB, uppercase: false) }
         fields.toggle = option.selected
         if let generic = option.gift?.generic {
             fields.title = generic.title
@@ -105,7 +105,7 @@ public final class GiftCardsLoom {
             }.first
             if let backdrop = UniqueGiftBackgroundContent(gift: gift) {
                 fields.backdropKey = backdrops.register(backdrop)
-                fields.glassTint = LoomColorHex.clampedSRGB(backdrop.colors.cardGlassTint)
+                fields.glassTint = backdrop.colors.cardGlassTint.loomSRGBHex(uppercase: false)
             }
             let listed = option.nativeProfileGift != nil || option.nativeStarUniqueGift != nil
             fields.tonOnly = listed && unique.resellForTonOnly
@@ -134,9 +134,9 @@ public final class GiftCardsLoom {
         let colors = theme.colors
         let value: Value = .record([
             "dark": .bool(colors.isDark),
-            "accent": .string(LoomColorHex.clampedSRGB(colors.accent)),
-            "background": .string(LoomColorHex.clampedSRGB(colors.background)),
-            "text": .string(LoomColorHex.clampedSRGB(colors.text)),
+            "accent": .string(colors.accent.loomSRGBHex(uppercase: false)),
+            "background": .string(colors.background.loomSRGBHex(uppercase: false)),
+            "text": .string(colors.text.loomSRGBHex(uppercase: false)),
             "filter": .record(["saturation": .double(theme.contentFilter.saturation), "tint": theme.contentFilter.tint.map { .int(Int($0)) } ?? .null]),
         ])
         palette = (theme, value)

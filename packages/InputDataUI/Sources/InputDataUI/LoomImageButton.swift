@@ -6,8 +6,15 @@ import LoomUI
 import TelegramTheme
 import LoomAppKit; import Colors
 
+public extension LoomColorComponents {
+    init(_ color: NSColor) {
+        let rgb = color.usingColorSpace(.sRGB) ?? color
+        self.init(red: Double(rgb.redComponent), green: Double(rgb.greenComponent), blue: Double(rgb.blueComponent), alpha: Double(rgb.alphaComponent))
+    }
+}
+
 public func themeThumbnailPalette(_ palette: ColorPalette) -> Value {
-    func ink(_ color: NSColor) -> Value { .string(LoomColorHex.clampedSRGB(color)) }
+    func ink(_ color: NSColor) -> Value { .string(color.loomSRGBHex(uppercase: false)) }
     return .record([
         "chatBackground": ink(palette.chatBackground), "accent": ink(palette.accent), "gray": ink(palette.grayText),
         "incoming": ink(palette.bubbleBackground_incoming), "outgoing": .list(palette.bubbleBackground_outgoing.map(ink)),
