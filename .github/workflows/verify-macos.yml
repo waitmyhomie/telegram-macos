@@ -1,0 +1,23 @@
+name: Verify macOS
+on:
+  push:
+    branches: [verify-macos]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {package: LoomTelegram, filter: SkinThemeKeysTests}
+          - {package: LoomCompilerXPC, filter: SkinTests|Skin}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: git submodule update --init --depth 1 -- packages/Loom
+      - run: swift --version && swift build --build-tests --package-path packages/${{ matrix.package }}
+      - run: swift test --skip-build --package-path packages/${{ matrix.package }} --filter '${{ matrix.filter }}'
