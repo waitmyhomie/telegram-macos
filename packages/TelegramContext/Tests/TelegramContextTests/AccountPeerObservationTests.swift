@@ -1,3 +1,4 @@
+import PlatformServices
 import Postbox
 import SwiftSignalKit
 import TelegramCore
@@ -26,15 +27,13 @@ final class AccountPeerObservationTests: XCTestCase {
             }
             observe().dispose()
             let count = 128
-            var before = malloc_statistics_t()
-            var after = malloc_statistics_t()
-            malloc_zone_statistics(nil, &before)
+            let before = heapBlocks()
             let observers = (0..<count).map { _ in observe() }
-            malloc_zone_statistics(nil, &after)
+            let after = heapBlocks()
             observers.forEach { $0.dispose() }
             peers.set(nil)
             XCTAssertEqual(updates, count + 1)
-            XCTAssertLessThan(Int(after.blocks_in_use) - Int(before.blocks_in_use), 35 * count)
+            XCTAssertLessThan(after - before, 35 * count)
         }
     }
 
@@ -157,15 +156,13 @@ final class AccountPeerObservationTests: XCTestCase {
             }
             observe().dispose()
             let count = 128
-            var before = malloc_statistics_t()
-            var after = malloc_statistics_t()
-            malloc_zone_statistics(nil, &before)
+            let before = heapBlocks()
             let observers = (0..<count).map { _ in observe() }
-            malloc_zone_statistics(nil, &after)
+            let after = heapBlocks()
             observers.forEach { $0.dispose() }
             trial.set(Trial(remainingCount: 7))
             XCTAssertEqual(updates, count + 1)
-            XCTAssertLessThan(Int(after.blocks_in_use) - Int(before.blocks_in_use), 26 * count)
+            XCTAssertLessThan(after - before, 26 * count)
         }
     }
 

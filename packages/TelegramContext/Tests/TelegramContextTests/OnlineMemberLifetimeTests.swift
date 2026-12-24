@@ -1,3 +1,4 @@
+import PlatformServices
 import Postbox
 import SwiftSignalKit
 import XCTest
@@ -82,19 +83,17 @@ final class OnlineMemberLifetimeTests: XCTestCase {
                 weak var last: Reader?
                 var subscriptions: [Disposable] = []
                 subscriptions.reserveCapacity(count)
-                var before = malloc_statistics_t()
-                var after = malloc_statistics_t()
-                malloc_zone_statistics(nil, &before)
+                let before = heapBlocks()
                 for _ in 0..<count {
                     let reader = Reader()
                     last = reader
                     subscriptions.append(owner.subscribe(peerId: PeerId(1), request: .never()) { reader.count = $0 })
                 }
-                malloc_zone_statistics(nil, &after)
+                let after = heapBlocks()
                 XCTAssertNotNil(last)
                 for subscription in subscriptions { subscription.dispose() }
                 XCTAssertNil(last)
-                return Int(after.blocks_in_use) - Int(before.blocks_in_use)
+                return after - before
             }
             _ = measureReaders()
             let samples = (0..<5).map { _ in measureReaders() }.sorted()

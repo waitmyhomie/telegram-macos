@@ -1,3 +1,4 @@
+import PlatformServices
 import Postbox
 import SwiftSignalKit
 import TelegramCore
@@ -73,14 +74,12 @@ final class SmallChannelSubscriptionTests: XCTestCase {
             let id = PeerId(10)
             let sources = (0..<128).map { _ in Source(counters) }
             func measure() -> Int {
-                var before = malloc_statistics_t()
-                var active = malloc_statistics_t()
-                malloc_zone_statistics(nil, &before)
+                let before = heapBlocks()
                 let readers = sources.map { $0.observeSmallChannelCounts(peerId: id).start() }
-                malloc_zone_statistics(nil, &active)
+                let active = heapBlocks()
                 readers.forEach { $0.dispose() }
                 sources.forEach { $0.send = nil }
-                return Int(active.blocks_in_use) - Int(before.blocks_in_use)
+                return active - before
             }
             let samples = [measure(), measure(), measure()]
             XCTAssertEqual(counters.subscriptions, sources.count * samples.count)
