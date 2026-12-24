@@ -1,6 +1,7 @@
 import CLoomHost
 import ClientSession
 import Foundation
+import Localization
 import LoomCore
 import LoomTelegramAPI
 import PlatformServices
@@ -42,6 +43,9 @@ final class ClientApp {
         self.presence = presence ?? ClientPresence(isUsed: options.rest.contains("--shot"))
         folder = try options.documents ?? Self.find()
         strings = try Environment(folder.deletingLastPathComponent().appendingPathComponent("assets/Localizable.strings"))
+        localizedString = { [strings] key, values in
+            strings.formatted(key, values.map { ($0 as? Int).map(Value.int) ?? .string("\($0)") }) ?? strings.localized(key)
+        }
         events = try ClientEvents(strings, folder: folder)
         session = try ClientSession(root: options.root, testing: !options.production, version: Self.version, device: "Portable client", online: !options.sample,
                                     present: options.sample ? nil : self.presence.changes, secrets: options.sample ? nil : ClientServices.secrets)

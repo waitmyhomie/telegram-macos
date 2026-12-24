@@ -147,6 +147,11 @@ int32_t posix_closedir(struct posix_DIR *_Nonnull directory);
 time_t posix_time(time_t *_Nullable value);
 int32_t posix_gettimeofday(struct posix_timeval *_Nonnull value, void *_Nullable zone);
 struct posix_tm *_Nullable posix_localtime_r(const time_t *_Nonnull time, struct posix_tm *_Nonnull value);
+#ifdef _WIN32
+static inline struct tm *_Nullable localtime_r(const time_t *_Nonnull time, struct tm *_Nonnull value) {
+    return localtime_s(value, time) == 0 ? value : NULL;
+}
+#endif
 struct posix_tm *_Nullable posix_gmtime_r(const time_t *_Nonnull time, struct posix_tm *_Nonnull value);
 time_t posix_timegm(struct posix_tm *_Nonnull value);
 uint64_t posix_clock_nanoseconds(int32_t clock);

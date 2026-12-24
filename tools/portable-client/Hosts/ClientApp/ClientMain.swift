@@ -2,6 +2,7 @@ import ClientDownloads
 import ClientSession
 import ClientUploads
 import Foundation
+import LocalizedDateFormatting
 import LoomCore
 import Postbox
 import SwiftSignalKit
@@ -697,6 +698,26 @@ extension ClientMain: ClientHistoryDelegate {
         } else if !link.hasPrefix(ClientLink.search) {
             app.visit(link)
         }
+    }
+
+    func history(_ history: ClientHistory, date: Int32, in message: Message) {
+        let id = message.id, full = LocalizedDateFormatting.stringForFullDate(timestamp: date), canForward = !history.forwardTargets(id, asGroup: false).isEmpty
+        app.choose(menus.items("ui.text.menu", ["fullDate": .string(full)], supported: canForward ? ["copy", "remind"] : ["copy"], handler: "date")) { [weak self] in
+            guard let self else { return }
+            switch ClientMenus.name($0) {
+            case "copy":
+                _ = Screen.copy(full)
+                self.app.toast(self.labels.text("Share.Link.Copied"))
+            case "remind": self.pages.schedule(self.account.peerId, isSeen: false, at: date) { [weak self] in self?.remind(id, at: $0) }
+            default: break
+            }
+        }
+    }
+
+    private func remind(_ id: MessageId, at time: ClientSendTime) {
+        open(PeerAndThreadId(peerId: account.peerId, threadId: nil))
+        history?.forward([id], at: time) { [weak self] in self?.failed() }
+        showScheduled()
     }
 
     func history(_ history: ClientHistory, toggle item: ClientTodo.Item, in id: MessageId) {

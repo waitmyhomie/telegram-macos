@@ -242,6 +242,9 @@ let package = Package(
             path: "Sources/MediaPlaybackHelper",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        module("Localization"),
+        module("LocalizedDateFormatting", ["Localization"]),
+        module("ChatModeTypes", ["Localization", "LocalizedDateFormatting", "TelegramCore"]),
         module("AlbumGeometry"),
         module("ClientDownloads", ["PlatformServices", "Postbox", "SwiftSignalKit"]),
         .testTarget(name: "ClientDownloadsTests", dependencies: ["ClientDownloads", "PlatformServices", "Postbox", "SwiftSignalKit"], path: "Sources/ClientDownloadsTests", swiftSettings: portable),
@@ -250,8 +253,8 @@ let package = Package(
         .executableTarget(
             name: "ClientApp",
             dependencies: [
-                "AlbumGeometry", "ClientDownloads", "ClientSession", "ClientUploads", "ClientNative", "ClientPlatform", "CLoomHost", "LoomTelegramAPI", "TelegramCore", "Postbox", "SwiftSignalKit", "PortableFoundation",
-                "LoomCore", "LoomCompiler", "ImageDecodeIsolated", "MediaPlayback", "IsolatedProcess", "PlatformServices", "TelegramLinks", linux, windows,
+                "AlbumGeometry", "ChatModeTypes", "ClientDownloads", "ClientSession", "ClientUploads", "ClientNative", "ClientPlatform", "CLoomHost", "LoomTelegramAPI", "TelegramCore", "Postbox", "SwiftSignalKit", "PortableFoundation",
+                "Localization", "LocalizedDateFormatting", "LoomCore", "LoomCompiler", "ImageDecodeIsolated", "MediaPlayback", "IsolatedProcess", "PlatformServices", "TelegramLinks", linux, windows,
             ],
             path: "Sources/ClientApp",
             swiftSettings: portable + [.define("LOOM_CAPTURE"), .define("LOOM_PLATFORM_SERVICES", .when(platforms: [.windows]))],

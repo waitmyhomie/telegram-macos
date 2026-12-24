@@ -219,6 +219,7 @@ struct ClientBubble {
             return todo.items[index - 2]
         }
         if let poll { paragraphs = heading(poll, side: side) + paragraphs + explanation(poll, side: side) }
+        for index in paragraphs.indices { paragraphs[index].nameDates(message.id) }
         let blocks = paragraphs.enumerated().map { index, part in part.measure(screen, task(index) == nil && part.kind == .plain ? limit : limit - 24) }
 
         let stamp = ClientRun(text: labels.clock(message.timestamp), size: 11, color: "palette.grayTextBubble_" + side), clock = ceil(size(stamp).width)

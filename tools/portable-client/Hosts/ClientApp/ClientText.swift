@@ -1,3 +1,4 @@
+import ChatModeTypes
 import Foundation
 import LoomCore
 import Postbox
@@ -116,6 +117,7 @@ struct ClientParagraph {
     }
 
     static func read(_ text: String, _ entities: [MessageTextEntity], side: String) -> [ClientParagraph] {
+        let (text, entities) = resolveFormattedDateEntities(text, entities: entities)
         let source = text as NSString, all = 0 ..< source.length
         let marks = entities.compactMap { entity -> (range: Range<Int>, type: MessageTextEntityType)? in
             let range = entity.range.clamped(to: all)
@@ -147,6 +149,10 @@ struct ClientParagraph {
         guard let last = runs.indices.last, runs[last].text.hasSuffix("\n") else { return }
         runs[last].text.removeLast()
         if runs[last].text.isEmpty { runs.removeLast() }
+    }
+
+    mutating func nameDates(_ message: MessageId) {
+        for index in runs.indices where runs[index].link.hasPrefix(ClientLink.date) { runs[index].link += ":\(message.namespace):\(message.id)" }
     }
 
     func measure(_ screen: Screen, _ width: CGFloat) -> TextBlock { screen.text(runs.map { $0.span(screen) }, width: Double(width)) }
@@ -189,6 +195,7 @@ extension ClientRun {
             image = ClientMedia.emoji + String(id)
             if whole.utf16.count <= 16, whole.count == 1, whole.unicodeScalars.first?.properties.isEmoji == true { image += ":" + whole }
         case .BotCommand: link = ClientLink.command + whole
+        case let .FormattedDate(_, date): link = ClientLink.date + String(date)
         default: break
         }
         if !link.isEmpty { color = "palette.linkBubble_" + side }
@@ -201,4 +208,5 @@ enum ClientLink {
     static let peer = "peer:"
     static let search = "search:"
     static let command = "command:"
+    static let date = "date:"
 }

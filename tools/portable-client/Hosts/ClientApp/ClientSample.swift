@@ -280,6 +280,8 @@ enum ClientSample {
             message(205, 2, 200, "New layouts are out for every size", forward: news),
             message(207, 1, 198, "Diamonds 💎, a duck 🦆 and a video 🎬 move inside the text", [("💎", .CustomEmoji(stickerPack: nil, fileId: emoji)), ("🦆", .CustomEmoji(stickerPack: nil, fileId: emoji + 1)), ("🎬", .CustomEmoji(stickerPack: nil, fileId: emoji + 2))]),
             message(206, 2, 199, "", reply: 205, action: .pinnedMessageUpdated),
+            message(208, 0, 197, "The next review is on Monday, please send your notes in two days",
+                    [("Monday", .FormattedDate(format: .full(timeFormat: .short, dateFormat: .long, dayOfWeek: true), date: now + 432_000)), ("in two days", .FormattedDate(format: .relative, date: now + 172_800))]),
         ]
         return older + recent
     }

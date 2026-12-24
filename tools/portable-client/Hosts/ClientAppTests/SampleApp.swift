@@ -93,6 +93,17 @@ final class SampleApp {
         find(name).map { CGRect(x: $0.center.x - $0.element.frame.width / 2, y: $0.center.y - $0.element.frame.height / 2, width: $0.element.frame.width, height: $0.element.frame.height) }
     }
 
+    func follow(_ prefix: String, _ text: String) throws {
+        var target: String?
+        try settle("link \(text)") {
+            guard let list = app.screens["history"] else { return false }
+            list.root.forEachDescendant { target = target ?? list.type.links($0).first { $0.target.hasPrefix(prefix) && $0.text == text }?.target }
+            return target != nil
+        }
+        if let area = area("history") { press(CGPoint(x: area.midX, y: area.minY + 20)) }
+        if let target { app.screens["history"]?.opened?(target) }
+    }
+
     func draw(_ frames: Int) { (0 ..< frames).forEach { _ in draw() } }
 
     func texts(_ name: String) -> [String] {

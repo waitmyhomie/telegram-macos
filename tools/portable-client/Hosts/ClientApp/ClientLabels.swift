@@ -1,3 +1,4 @@
+import ChatModeTypes
 import ClientPlatform
 import Foundation
 import LoomCore
@@ -333,7 +334,8 @@ final class ClientLabels {
     }
 
     func veiled(_ message: Message) -> String {
-        let shown = veiled(message.text, message.textEntitiesAttribute?.entities ?? []), chat = message.id.peerId
+        let (text, entities) = resolveFormattedDateEntities(message.text, entities: message.textEntitiesAttribute?.entities ?? [])
+        let shown = veiled(text, entities), chat = message.id.peerId
         guard message.id.namespace == Namespaces.Message.Cloud, chat.isTelegramNotifications || chat.isVerificationCodes else { return shown }
         return loginCodeRanges(in: shown).reduce(shown) { $0.spoiler($1) }
     }

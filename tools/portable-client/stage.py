@@ -61,6 +61,8 @@ PORTABLE = {
     "ImageDecodeHelperCore": PACKAGES / "ImageDecodePortable/Sources/ImageDecodeHelperCore",
     **{name: PACKAGES / "Strings/Sources" / name for name in ("ColorLiterals", "IdentifiedEquatable", "Strings")},
     "TelegramLinks": PACKAGES / "TelegramLinks/Sources/TelegramLinks",
+    "LocalizedDateFormatting": PACKAGES / "TelegramUtils/Sources/LocalizedDateFormatting",
+    **{f"ChatModeTypes/{name}": PACKAGES / "ChatModeTypes/Sources/ChatModeTypes" / name for name in ("Strings+ChatModeTypes.swift", "MessageDateFormatting", "MessageUtils/FormattedDateEntities.swift")},
 }
 LOOM_COMMIT = "c46cc0d8b602ed2019d4a7eaa8f8ef03751014a9"
 RESOURCES = PACKAGES / "LoomTelegram/Sources/LoomTelegram/Resources"
@@ -118,6 +120,7 @@ DOCUMENTS = {
     "entertainment.emojies": "packages/EntertainmentUI/Sources/EntertainmentUI/Loom",
     "client.peer.edit": "tools/portable-client/Loom",
     **{f"peermedia.{name}": "packages/PeerMediaUI/Sources/PeerMediaUI/Loom" for name in ("window", "track")},
+    "ui.text.menu": "packages/InputDataUI/Sources/InputDataUI/Loom",
     "chat.reactions.bar": "packages/ChatCompactRows/Sources/ChatCompactRows/Loom",
     **{f"settings.{name}": "packages/SettingsUI/Sources/SettingsUI/Loom" for name in ("editAccountInfo", "username", "phone.intro")},
 }

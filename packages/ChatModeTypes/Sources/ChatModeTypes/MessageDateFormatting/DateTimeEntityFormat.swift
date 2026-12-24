@@ -26,7 +26,7 @@ public func formatDateTimeEntity(format: MessageTextEntityType.DateTimeFormat, d
             return L.formattedDate.inDays(value.value)
         }
     case let .full(timeFormat, dateFormat, dayOfWeek):
-        var t: time_t = Int(date)
+        var t = time_t(date)
         var timeinfo = tm()
         localtime_r(&t, &timeinfo)
 

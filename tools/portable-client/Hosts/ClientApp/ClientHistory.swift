@@ -37,6 +37,7 @@ protocol ClientHistoryDelegate: AnyObject {
     func history(_ history: ClientHistory, toggle item: ClientTodo.Item, in id: MessageId)
     func history(_ history: ClientHistory, visit link: String)
     func history(_ history: ClientHistory, command text: String)
+    func history(_ history: ClientHistory, date: Int32, in message: Message)
     func historyCalls(_ history: ClientHistory)
     func historyRemoved(_ history: ClientHistory)
     func history(_ history: ClientHistory, react reaction: MessageReaction.Reaction, to message: Message)
@@ -686,6 +687,10 @@ final class ClientHistory {
     private func visit(_ link: String) {
         if link.hasPrefix(ClientLink.command) {
             delegate?.history(self, command: String(link.dropFirst(ClientLink.command.count)))
+        } else if link.hasPrefix(ClientLink.date) {
+            let numbers = link.dropFirst(ClientLink.date.count).split(separator: ":").compactMap { Int32($0) }
+            guard numbers.count == 3, let message = message(MessageId(peerId: peerId, namespace: numbers[1], id: numbers[2])) else { return }
+            delegate?.history(self, date: numbers[0], in: message)
         } else {
             delegate?.history(self, visit: link)
         }
