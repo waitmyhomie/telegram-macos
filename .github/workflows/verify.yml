@@ -1,0 +1,159 @@
+name: Verify client
+on:
+  push:
+    branches: [verify-client]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Tools
+        run: |
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet
+          sudo apt-get update -q
+          sudo apt-get install -qy clang libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers xvfb libncurses-dev libcurl4-openssl-dev libxml2-dev libz3-dev binutils libstdc++-13-dev
+          id=$(docker create swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64)
+          mkdir -p "$RUNNER_TEMP/swift"
+          docker cp "$id:/usr" "$RUNNER_TEMP/swift"
+          docker rm "$id"
+          echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
+      - name: Sources
+        run: |
+          git config submodule.packages/Loom.url https://github.com/TelegramMessenger/Loom.git
+          git submodule update --init -- packages/Loom || true
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init -- third-party/mtproto-engine third-party/libvpx/libvpx
+          python3 -B tools/portable-client/stage.py "$RUNNER_TEMP/client"
+      - name: Libraries
+        working-directory: ${{ runner.temp }}/client/tree
+        run: |
+          rustup toolchain install 1.96.1 --profile minimal && rustup default 1.96.1
+          cargo build -q --release --manifest-path native/Cargo.toml
+          cargo build -q --release --lib --manifest-path host/media/Cargo.toml
+          cargo build -q --release --lib --manifest-path playback/Cargo.toml
+          (cd host/gpui && cargo rustc -q --locked --release --lib --crate-type cdylib --features capture)
+      - name: Build
+        working-directory: ${{ runner.temp }}/client/tree
+        run: |
+          {
+            echo "CLIENT_NATIVE_LIBRARY=$PWD/native/target/release"
+            echo "LOOM_HOST_LIBRARY=$PWD/host/gpui/target/release"
+            echo "CLIENT_MEDIA_LIBRARY=$PWD/host/media/target/release"
+            echo "CLIENT_PLAYBACK_LIBRARY=$PWD/playback/target/release"
+            echo "LD_LIBRARY_PATH=$PWD/host/gpui/target/release:$PWD/native/target/release:$PWD/host/media/target/release:$PWD/playback/target/release"
+          } | tee "$RUNNER_TEMP/env" >> "$GITHUB_ENV"
+          set -a; . "$RUNNER_TEMP/env"; set +a
+          set -o pipefail
+          swift build --build-tests 2>&1 | grep -vE "^\[|warning:" | tail -60
+      - name: New tests
+        working-directory: ${{ runner.temp }}/client/tree
+        run: swift test --skip-build --filter "ClientDateTests|ClientScheduleTests|ClientAppTests.ClientAppTests"
+      - name: All client tests
+        if: success() || failure()
+        working-directory: ${{ runner.temp }}/client/tree
+        run: swift test --skip-build --filter ClientAppTests
+      - name: Pictures
+        if: success() || failure()
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}/client/tree
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          app=$(find -L .build -name ClientApp -type f -perm -u+x | head -1); echo "$app"
+          shot() { n=$1; shift; timeout 90 xvfb-run -a "$app" --root "$RUNNER_TEMP/r-$n" --documents "$PWD/app/fixtures" --sample --size 1100x700 --theme Day --wait 6 "$@" --wait 2 --shot "$RUNNER_TEMP/shots/$n.png" "tg://resolve?domain=mira" || echo "no $n"; }
+          shot 1-date --size 1100x1000 --click 150,265 --wait 3 --click 900,1060
+          shot 2-menu --size 1100x1000 --click 150,265 --wait 3 --click 560,490
+          shot 3-reminder --size 1100x1000 --click 150,265 --wait 3 --click 560,490 --wait 1 --click 650,538 --wait 1
+          shot 4-relative --size 1100x1000 --click 150,265 --wait 3 --click 425,508
+          shot 5-night --size 1100x1000 --theme Night --click 150,265 --wait 3 --click 560,490
+          shot 6-copied --size 1100x1000 --click 150,265 --wait 3 --click 560,490 --wait 1 --click 650,506
+          ls -l "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/shots
+      - name: Breakages
+        if: success() || failure()
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}/client/tree
+        run: |
+          cat > "$RUNNER_TEMP/break.py" <<'P'
+          import subprocess, sys
+          A = "Sources/ClientApp/"
+          cases = [
+              ("no link", "ClientText.swift", "        case let .FormattedDate(_, date): link = ClientLink.date + String(date)\n", ""),
+              ("sender's text", "ClientText.swift", "        let (text, entities) = resolveFormattedDateEntities(text, entities: entities)\n", ""),
+              ("no message in link", "ClientBubble.swift", "        for index in paragraphs.indices { paragraphs[index].nameDates(message.id) }\n", ""),
+              ("wrong copy", "ClientMain.swift", "_ = Screen.copy(full)", '_ = Screen.copy("")'),
+              ("no start time", "ClientMain.swift", "isSeen: false, at: date)", "isSeen: false)"),
+              ("list not opened", "ClientMain.swift", "self?.failed() }\n        showScheduled()\n    }", "self?.failed() }\n    }"),
+              ("raw preview", "ClientLabels.swift", "        let (text, entities) = resolveFormattedDateEntities(message.text, entities: message.textEntitiesAttribute?.entities ?? [])\n", "        let (text, entities) = (message.text, message.textEntitiesAttribute?.entities ?? [])\n"),
+          ]
+          for name, file, old, new in cases:
+              text = open(A + file, encoding="utf-8").read()
+              if text.count(old) != 1:
+                  print(name, "NOT APPLIED", text.count(old)); continue
+              open(A + file, "w", encoding="utf-8").write(text.replace(old, new))
+              built = subprocess.run("swift build --build-tests 2>&1 | grep error: | head -3", shell=True, capture_output=True, text=True).stdout
+              ran = subprocess.run("swift test --skip-build --filter ClientDateTests 2>&1", shell=True, capture_output=True, text=True)
+              failed = sorted({line.split("'")[1] for line in ran.stdout.splitlines() if "' failed" in line and "Case" in line})
+              print("BREAK", name, "| build", built or "ok", "| caught" if ran.returncode else "| MISSED", failed, flush=True)
+              open(A + file, "w", encoding="utf-8").write(text)
+          P
+          python3 "$RUNNER_TEMP/break.py"
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257 # main, 2026-10-29
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Sources
+        run: |
+          git config submodule.packages/Loom.url https://github.com/TelegramMessenger/Loom.git
+          git submodule update --init -- packages/Loom || true
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init -- third-party/mtproto-engine third-party/libvpx/libvpx
+          python -B tools/portable-client/stage.py C:/c
+      - name: Libraries
+        working-directory: C:/c/tree
+        run: |
+          rustup toolchain install 1.96.1 --profile minimal && rustup default 1.96.1
+          cargo build -q --release --manifest-path native/Cargo.toml
+          cargo build -q --release --lib --manifest-path host/media/Cargo.toml
+          cargo build -q --release --lib --manifest-path playback/Cargo.toml
+          (cd host/gpui && cargo rustc -q --locked --release --lib --crate-type cdylib --features capture)
+          cp host/gpui/target/release/loom_gpui.dll.lib host/gpui/target/release/loom_gpui.lib
+          for part in native host/gpui host/media playback; do cygpath -w "$PWD/$part/target/release" >> "$GITHUB_PATH"; done
+          {
+            echo "CLIENT_NATIVE_LIBRARY=C:/c/tree/native/target/release"
+            echo "LOOM_HOST_LIBRARY=C:/c/tree/host/gpui/target/release"
+            echo "CLIENT_MEDIA_LIBRARY=C:/c/tree/host/media/target/release"
+            echo "CLIENT_PLAYBACK_LIBRARY=C:/c/tree/playback/target/release"
+          } >> "$GITHUB_ENV"
+      - name: Build
+        working-directory: C:/c/tree
+        run: |
+          set -o pipefail
+          swift build --build-system native --build-tests -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH 2>&1 | grep -vE "^\[|warning:" | tail -60
+      - name: New tests
+        working-directory: C:/c/tree
+        run: swift test --build-system native --skip-build -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH --filter "ClientDateTests|ClientScheduleTests|ClientAppTests.ClientAppTests"
+      - name: All client tests
+        if: success() || failure()
+        working-directory: C:/c/tree
+        run: swift test --build-system native --skip-build -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH --filter ClientAppTests
