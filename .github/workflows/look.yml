@@ -35,7 +35,8 @@ jobs:
         run: |
           set +e +o pipefail
           ls /d/app/*.exe | sed 's/^/FACT /'
-          cd check && PYTHONUTF8=1 python look.py D:/app/Telegram.exe
+          for h in ImageDecodeService LottieRenderService DocumentService DocumentFastService; do cp -v /d/helpers/$h.exe /d/app/ | sed "s/^/FACT /"; done
+          cd check && PYTHONUTF8=1 python look.py D:/app/Telegram.exe chat paste-photo paste-photo-send paste-photos paste-video-send header-name stories storage.chats calls.recent
           powershell -c "Get-WinEvent -FilterHashtable @{LogName='Application';Level=2} -MaxEvents 6 -ErrorAction SilentlyContinue | ForEach-Object { 'FACT event ' + \$_.Message.Substring(0,[Math]::Min(500,\$_.Message.Length)).Replace([Environment]::NewLine,' ') }"
           exit 0
       - uses: actions/upload-artifact@v4
