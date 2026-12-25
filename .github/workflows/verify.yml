@@ -1,0 +1,87 @@
+name: Verify packages
+on:
+  push:
+    branches: [windows-hunt-2]
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, package: LoomWidgets, args: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: Engine
+        run: |
+          engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          python -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: Build
+        run: |
+          set +e +o pipefail
+          [ "$RUNNER_OS" = Windows ] && F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          echo "F=$F" >> "$GITHUB_ENV"
+          for n in 1 2 3 4 5 6; do
+            swift build --build-tests --package-path packages/${{ matrix.package }} --scratch-path .build/p $F > build.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' build.log | grep -aE "error:|Build complete" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            grep -aE "Assertion|Stack dump|^[0-9]+\.	|While |Please submit|failed with a nonzero" build.log | cut -c1-600 | sort | uniq -c | head -60 | sed "s/^/FACT crash /"
+            grep -a -A12 "Touch " build.log | tail -30 | cut -c1-300 | sed "s/^/FACT touch /"
+          done
+          exit $r
+      - name: Test
+        run: |
+          set +e +o pipefail
+          D=packages/SharedCore/Sources/LoomSignalBridge/Portable
+          t() {
+            swift test --package-path packages/LoomWidgets --scratch-path .build/p --filter WidgetInputRouteTests > one.log 2>&1; r=$?
+            echo "FACT $1 exit=$r $(grep -aoE "Test Case '[^']*' failed" one.log | sort -u | sed "s/.*Tests\.//" | tr '\n' ' ') $(grep -aE "error:" one.log | grep -v Tests.swift | head -2 | cut -c1-200)"
+            git checkout -q -- $D packages/LoomWidgets/Sources
+          }
+          t clean
+          sed -i 's/event.loomEvent.map(capturesGesture) == true/false/' $D/PortableRowHosts.swift; git diff --stat | tail -1; t no-capture
+          sed -i 's/{ event.loomEvent.map(deliverCapturedGesture) }/{}/' $D/PortableRowHosts.swift; t no-deliver
+          sed -i 's/{ event.loomEvent.map { routeGameKey($0, down: down) } }/{}/' $D/PortableRowHosts.swift; t no-key
+          sed -i 's/routeGameKey($0, down: down)/routeGameKey($0, down: true)/' $D/PortableRowHosts.swift; t no-keyup
+          sed -i 's/.scroll, .swipe, .magnify, .rotate\]/.scroll]/' $D/PortableHost.swift; t no-pinch
+          sed -i 's/\[.keyDown, .keyUp, .primaryDown/[.keyDown, .primaryDown/' $D/PortableHost.swift; t no-monitor-keyup
