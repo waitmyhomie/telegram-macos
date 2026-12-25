@@ -543,7 +543,7 @@ final class PortableHosts: HostProvider {
     }
 
     func linkText(at hit: LoomPlatformView?) -> LoomPlatformView? { hit as? LoomView }
-    func transitionEnd(of host: LoomPlatformView, from now: CFTimeInterval) -> CFTimeInterval { now }
+    func transitionEnd(of host: LoomPlatformView, from now: CFTimeInterval) -> CFTimeInterval { host.transitionEnd(from: now) }
     func beforeCommit(order: Int, idle: Bool, _ action: @escaping () -> Void) -> () -> Void {
         let item = DispatchWorkItem(block: action)
         DispatchQueue.main.async(execute: item)
@@ -566,10 +566,10 @@ final class PortableHosts: HostProvider {
 
     func type(_ event: PlatformInputEvent, in target: LoomFocusTarget?) {}
     func protectFromCapture(_ host: LoomHost, _ enabled: Bool) { host.hostView?.preventsCapture = enabled }
-    func protectFromCapture(_ view: LoomView, element id: String, _ enabled: Bool) {}
+    func protectFromCapture(_ view: LoomView, element id: String, _ enabled: Bool) { view.protectFromCapture(element: id, enabled) }
     func stage(_ view: LoomView, springPivot: @escaping (Element, LoomPlatformView) -> CGPoint?) { view.clipsContent(false) }
     func pressRegions(_ regions: [LoomHostedSubviewPressRegion], in view: LoomView) {}
-    func dropAppearAnimations(_ view: LoomView) {}
+    func dropAppearAnimations(_ view: LoomView) { view.dropAppearAnimations() }
     func dropStaleMoves(_ view: LoomView) {}
     func morphLayer(of host: PlatformHost) -> LoomHostLayer? { (host as? LoomHostView)?.layer }
     func morphImage(of host: PlatformHost) -> LoomPixelImage? { host is LoomInteractionView ? (host as? LoomInteractionView)?.elementSnapshot : (host as? LoomHostView)?.layer?.contents as? LoomPixelImage }

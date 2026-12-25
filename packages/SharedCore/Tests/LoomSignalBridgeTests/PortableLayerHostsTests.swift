@@ -125,6 +125,23 @@ final class PortableLayerHostsTests: XCTestCase {
         XCTAssertNil(control.morphImage)
     }
 
+    func testAScreenKnowsWhenItsOpeningEndsAndCanSkipIt() throws {
+        let host = LoomHostView(frame: CGRect(x: 0, y: 0, width: 90, height: 90)), view = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 9, height: 9).id(\"pins\")"), frame: host.bounds, trust: .app), now = LoomHostMotion.now()
+        host.addSubview(view)
+        XCTAssertEqual(Hosts.current.transitionEnd(of: view, from: now), now)
+        view.layer?.animateAlpha(from: 0, to: 1, duration: 3)
+        host.layer?.animateAlpha(from: 0, to: 1, duration: 5)
+        XCTAssertEqual(Hosts.current.transitionEnd(of: view, from: now), now + 5, accuracy: 0.5)
+        host.layer?.removeAllAnimations()
+        XCTAssertEqual(Hosts.current.transitionEnd(of: view, from: now), now + 3, accuracy: 0.5)
+        Hosts.current.dropAppearAnimations(view)
+        XCTAssertEqual(Hosts.current.transitionEnd(of: view, from: now), now)
+        for isProtected in [true, false] {
+            Hosts.current.protectFromCapture(view, element: "pins", isProtected)
+            XCTAssertEqual(view.element(id: "pins")?.style.preventsCapture, isProtected)
+        }
+    }
+
     func testAFrameIsObservedUntilItIsStopped() {
         let view = LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
         var changes = 0
