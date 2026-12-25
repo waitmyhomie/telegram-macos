@@ -54,12 +54,11 @@ P_ = lambda x, y, n=4: ['--hover', f'{x},{y}', *W(1), '--mouse-down', f'{x},{y}'
 T = lambda t, n=2: ['--type', t, *W(n)]
 clipmenu = C(332, 768)
 jobs = [
-    chat('head-menu-mouse', P_(1064, 32)), chat('head-search-mouse', P_(1024, 32)), chat('head-name-mouse', P_(420, 32, 6)), chat('head-menu-tap', ['--tap', 'cluster|menu', *W(4)]),
-    chat('head-menu-top', S(5000) + C(1064, 32, 4)), chat('head-name-group-mouse', P_(420, 32, 6), group), chat('music-mouse', P_(851, 461, 1)),
-    chat('poll', clipmenu + C(381, 676, 6), group), chat('poll-typed', clipmenu + C(381, 676, 6) + T('Which day?') + K('tab', 1) + T('Friday') + K('tab', 1) + T('Sunday', 3), group),
-    chat('schedule-text', C(650, 768, 1) + T('Later') + M(1070, 768) + C(876, 655, 6)), chat('silent-text', C(650, 768, 1) + T('Quietly') + M(1070, 768) + C(876, 627, 6)),
-    chat('article-send', clipmenu + C(395, 761, 6) + T('An article from Windows') + C(795, 245, 8)),
-    chat('drop-hover', ['--hover', '700,400', *W(1), '--drop', f'700,400,{here}/media/photo.jpg', *W(12)]),
+    chat('name-friend', P_(420, 32, 12)), chat('name-friend-free', S(5000) + P_(420, 32, 12)), chat('name-group', P_(420, 32, 12), group), chat('name-channel', P_(420, 32, 12), channel),
+    chat('info-friend', P_(1064, 32) + P_(903, 80, 12)), chat('info-group', P_(1064, 32) + P_(945, 80, 12), group),
+    chat('call-mouse', P_(984, 32, 8)), chat('film-mouse', P_(871, 180, 8), own), chat('gif-mouse', P_(920, 186, 8)),
+    chat('schedule-text', C(650, 768, 1) + T('Later') + M(1070, 768) + P_(876, 655, 20)),
+    chat('poll-sent', clipmenu + C(381, 676, 8) + T('Which day?') + P_(545, 282, 1) + T('Friday') + P_(545, 334, 1) + T('Sunday') + P_(550, 721, 10), group),
 ]
 os.makedirs('shots', exist_ok=True)
 def clip(*files):
@@ -70,10 +69,12 @@ def clip(*files):
 paste = ['--key', 'ctrl-v', '--wait', '5']
 L = W(10)
 H = lambda y: [*L, '--hover', f'550,{y - 60}', *W(2)]
-for name, files, more in (('crop', ['photo.jpg'], H(479) + C(635, 479, 8)), ('draw', ['photo.jpg'], H(479) + C(662, 479, 8)), ('delete', ['photo.jpg'], H(479) + C(690, 479, 5)),
-                          ('draw-line', ['photo.jpg'], H(479) + C(662, 479, 8) + ['--mouse-down', '450,350', '--mouse-drag', '520,400', '--mouse-drag', '600,380', '--mouse-up', '600,380', *W(4)]),
-                          ('film-edit', ['video.mp4'], H(463) + C(663, 463, 10)),
-                          ('schedule-photo', ['photo.jpg'], L + M(677, 533, 4) + C(770, 486, 6)), ('silent-photo', ['photo.jpg'], L + M(677, 533, 4) + C(775, 458, 10))):
+draw = H(479) + P_(662, 479, 10) + ['--mouse-down', '450,350', '--mouse-drag', '520,400', '--mouse-drag', '600,380', '--mouse-up', '600,380', *W(3)]
+for name, files, more in (('draw-done', ['photo.jpg'], draw + P_(750, 723, 12)), ('draw-sent', ['photo.jpg'], draw + P_(750, 723, 12) + K('return', 10)),
+                          ('crop-done', ['photo.jpg'], H(479) + P_(635, 479, 10) + ['--mouse-down', '168,86', '--mouse-drag', '260,150', '--mouse-drag', '340,210', '--mouse-up', '340,210', *W(3)] + P_(692, 698, 12)),
+                          ('film-cut', ['video.mp4'], H(463) + P_(663, 463, 12) + ['--mouse-down', '907,662', '--mouse-drag', '800,662', '--mouse-drag', '700,662', '--mouse-up', '700,662', *W(4)]),
+                          ('film-cut-done', ['video.mp4'], H(463) + P_(663, 463, 12) + ['--mouse-down', '907,662', '--mouse-drag', '800,662', '--mouse-drag', '700,662', '--mouse-up', '700,662', *W(4)] + P_(750, 722, 15)),
+                          ('delete-late', ['photo.jpg'], H(479) + P_(690, 479, 15)), ('schedule-photo', ['photo.jpg'], L + M(677, 533, 4) + P_(770, 486, 20))):
     try:
         clip(*files)
         look(name, 'chat.screen', *paste, *more, peer=friend)
@@ -82,4 +83,3 @@ for name, files, more in (('crop', ['photo.jpg'], H(479) + C(635, 479, 8)), ('dr
 with ThreadPoolExecutor(2) as pool:
     for done in [pool.submit(look, name, screen, *steps, peer=peer) for name, screen, steps, peer in jobs]:
         done.result()
-look('save-as', 'chat.screen', *M(900, 250, 4), *C(1005 - 24, 330, 8), peer=friend)
