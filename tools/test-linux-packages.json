@@ -39,6 +39,7 @@
     "PollResultsUI",
     "PremiumUI",
     "SharedCore",
+    "StatisticsUI",
     "TelegramContext",
     "TelegramLinks",
     "TelegramMediaResources",
