@@ -1,5 +1,7 @@
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import InputDataUI
-@testable import LoomAppKit
 import LoomCore
 import LoomTelegram
 import LoomUI
@@ -162,8 +164,7 @@ final class WebsitePageTests: WebPageTestCase {
         XCTAssertNil(session)
         XCTAssertEqual(login.last, "close")
         XCTAssertEqual(decide(request("https://other.example")), false)
-        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: KeyboardKey.Escape.rawValue))
-        XCTAssertEqual(window.routeKeyDown(key, isKeyWindow: { true }), .invokeNext)
+        XCTAssertEqual(try window.escape(), .invokeNext)
     }
 
     func testALocalFileMayReadItsFolder() throws {

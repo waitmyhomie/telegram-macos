@@ -8,17 +8,11 @@ import TelegramCore
 @testable import WebAppUI
 import InputDataUI
 
-#if canImport(LoomAppKit)
-import Cocoa
-import LoomAppKit
-
 final class BrowserPageSignalTests: XCTestCase {
     private enum Phase { case waiting, finished }
 
     func testFinishingARequestDisposesItsSignalBeforeDismissingThePrompt() {
-        _ = NSApplication.shared
-        let window = Window(contentRect: NSRect(x: 0, y: 0, width: 160, height: 120), styleMask: [.titled], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = WebTestWindow(testSize: CGSize(width: 160, height: 120))
         defer { window.close() }
         var events: [String] = []
         let request = BrowserPageRequest<Phase>(window: window, canPresent: { true }, phase: .waiting, terminalPhase: .finished)
@@ -33,7 +27,6 @@ final class BrowserPageSignalTests: XCTestCase {
         XCTAssertEqual(events, ["dispose", "dismiss", "respond"])
     }
 }
-#endif
 
 final class BrowserAppActionsTests: XCTestCase {
     override func tearDown() {
