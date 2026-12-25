@@ -41,7 +41,15 @@ jobs:
           git log -1 --format='FACT built from %H'
       - name: Engine
         run: |
-          cd /d/t && python -B tools/engine/stage.py D:/e && rm -rf /d/e/cache/lean-*
+          cd /d/t
+          if ! command -v swift; then
+            S="$(cygpath "$LOCALAPPDATA")/Programs/Swift"
+            for d in "$S"/Toolchains/*/usr/bin "$S"/Runtimes/*/usr/bin; do ls -d "$d"; export PATH="$d:$PATH"; cygpath -w "$d" >> "$GITHUB_PATH"; done
+          fi
+          swift --version
+          python -B tools/engine/stage.py D:/e
+          test -f /d/e/Package.swift
+          rm -rf /d/e/cache/lean-*
           L=core-xprojects/calls/build/x64/lib; mkdir -p $L; touch $L/call_engine.dll
           for f in $(type -ap ccache sccache | sort -u); do mv "$f" "$f.aside" || mv "$f.exe" "$f.exe.aside"; done
       - name: Compile
