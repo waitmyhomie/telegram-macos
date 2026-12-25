@@ -1,0 +1,8 @@
+#if !os(macOS)
+import Foundation
+import XCTest
+
+final class PortableNoticeTests: XCTestCase {
+    func testTheBundleIsAskedFirst() { XCTAssertNil(Bundle.main.url(forResource: "nothing.png", withExtension: nil)) }
+}
+#endif
