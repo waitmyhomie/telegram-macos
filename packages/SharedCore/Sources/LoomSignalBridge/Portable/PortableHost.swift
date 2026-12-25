@@ -415,7 +415,7 @@ final class PortableHosts: HostProvider {
     func setAppearance(_ appearance: PlatformAppearance, of host: LoomPlatformView) {}
     func useSystemGlass(in context: inout LoomUIContext, palette: @escaping () -> PlatformSurfacePalette) {}
     func removeSystemGlass(from context: inout LoomUIContext) {}
-    func symbol(_ name: String, color: PlatformColor, size: CGFloat, weight: LoomFontWeight) -> LoomPixelImage? { nil }
+    func symbol(_ name: String, color: PlatformColor, size: CGFloat, weight: LoomFontWeight) -> LoomPixelImage? { LoomImage(symbol: name, size: size, weight: weight)?.precomposed(color.cgColor) }
     func lineFragments(of paragraph: LoomTextKitParagraph) -> [(frame: CGRect, text: String)] { paragraph.container.lineFragments }
     func widgetSurface(_ view: LoomView) -> LoomView & PlatformWidgetSurface { view }
     func tooltip(_ rects: [CGRect], in view: LoomView, text: @escaping () -> String) -> AnyObject { view.hostTooltips(rects, text) }

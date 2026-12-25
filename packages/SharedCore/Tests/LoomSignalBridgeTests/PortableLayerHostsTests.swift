@@ -159,6 +159,24 @@ final class PortableLayerHostsTests: XCTestCase {
         XCTAssertEqual(window.point(CGPoint(x: 7, y: 8), from: other), CGPoint(x: 27, y: -22))
     }
 
+    private final class Icons: LoomPictureBackend {
+        let icon: LoomPixelImage
+        init(_ icon: LoomPixelImage) { self.icon = icon }
+        func image(of picture: LoomVectorPicture) -> LoomPixelImage? { nil }
+        func image(of symbol: LoomSymbolPicture) -> LoomImage? { symbol.name == "xmark" && symbol.weight == .bold ? LoomImage(icon, size: CGSize(width: symbol.size, height: symbol.size)) : nil }
+    }
+
+    func testAnIconIsFoundByItsNameAndTinted() throws {
+        let previous = LoomPictureBackends.current
+        defer { LoomPictureBackends.current = previous }
+        LoomPictureBackends.current = Icons(image(4, 4))
+        let icon = try XCTUnwrap(Hosts.current.symbol("xmark", color: PlatformColor(red: 1, green: 0, blue: 0, alpha: 1), size: 9, weight: .bold))
+        XCTAssertEqual(icon.width, Int(9 * System.backingScale))
+        let middle = icon.pixels[(icon.height / 2 * icon.bytesPerRow + icon.width / 2 * 4)...].prefix(4)
+        XCTAssertTrue(middle.elementsEqual([255, 0, 0, 255]) || middle.elementsEqual([0, 0, 255, 255]))
+        XCTAssertNil(Hosts.current.symbol("nothing", color: .black, size: 9, weight: .bold))
+    }
+
     func testAPictureKeepsItsPixelsAndItsSize() throws {
         let pixels = image(6, 4), picture = PlatformImage(LoomImage(pixels, size: CGSize(width: 3, height: 2)))
         XCTAssertTrue(picture.width == 6 && picture.height == 4 && picture.scale == 2)
