@@ -571,8 +571,8 @@ final class PortableHosts: HostProvider {
     func pressRegions(_ regions: [LoomHostedSubviewPressRegion], in view: LoomView) {}
     func dropAppearAnimations(_ view: LoomView) {}
     func dropStaleMoves(_ view: LoomView) {}
-    func morphLayer(of host: PlatformHost) -> LoomHostLayer? { nil }
-    func morphImage(of host: PlatformHost) -> LoomPixelImage? { nil }
+    func morphLayer(of host: PlatformHost) -> LoomHostLayer? { (host as? LoomHostView)?.layer }
+    func morphImage(of host: PlatformHost) -> LoomPixelImage? { host is LoomInteractionView ? (host as? LoomInteractionView)?.elementSnapshot : (host as? LoomHostView)?.layer?.contents as? LoomPixelImage }
 
     func floatingPicture(_ image: LoomPixelImage, frame: CGRect) -> FloatingPicture? { PortableFloatingPicture(image, frame: frame, in: Platform.current.application.keyWindow as? LoomViewWindow) }
     func trackHover(_ view: LoomView, moved: ((CGPoint?) -> Void)?, exited: @escaping () -> Void) -> AnyObject { (view as LoomHostView).trackHover(moved: moved, exited: exited) as AnyObject }

@@ -9,33 +9,6 @@ import PlatformServices
 import XCTest
 
 final class PortableLayerHostsTests: XCTestCase {
-    private final class Event: LoomInputEvent {
-        let eventKind: LoomEventKind
-        let eventWindow: LoomHostWindow?
-        let locationInWindow: CGPoint
-        var eventPhase: LoomEventPhase { [] }
-        var eventMomentum: LoomEventPhase { [] }
-        var eventModifiers: LoomModifierFlags { [] }
-        var rawScrollDelta: (x: Double, y: Double, count: Int) { (0, 0, 0) }
-        var timestamp: TimeInterval { 0 }
-        var eventNumber: Int { 0 }
-        var clickCount: Int { 0 }
-        var deltaX: CGFloat { 0 }
-        var deltaY: CGFloat { 0 }
-        var scrollingDeltaX: CGFloat { 0 }
-        var scrollingDeltaY: CGFloat { 0 }
-        var hasPreciseScrollingDeltas: Bool { false }
-        var isDirectionInvertedFromDevice: Bool { false }
-        var magnification: CGFloat { 0 }
-        var rotation: Float { 0 }
-        var keyCode: UInt16 { 0 }
-        var isARepeat: Bool { false }
-        var characters: String? { nil }
-        var charactersIgnoringModifiers: String? { nil }
-
-        init(_ kind: LoomEventKind, _ x: CGFloat, _ y: CGFloat, in window: LoomViewWindow) { (eventKind, locationInWindow, eventWindow) = (kind, CGPoint(x: x, y: y), window) }
-    }
-
     private func makeWindow() -> PortableWindow {
         let window = PortableWindow(size: CGSize(width: 200, height: 100))
         window.origin = CGPoint(x: 30, y: 40)
@@ -140,6 +113,18 @@ final class PortableLayerHostsTests: XCTestCase {
         XCTAssertEqual(layer.pictureFrame, CGRect(x: 0, y: 10, width: 40, height: 20))
     }
 
+    func testAMorphTakesTheLayerAndThePictureOfItsHost() throws {
+        let host = LoomHostView(frame: CGRect(x: 0, y: 0, width: 40, height: 20)), layer = try XCTUnwrap(host.layer), control = LoomInteractionView(frame: host.frame)
+        layer.cornerRadius = 7
+        XCTAssertEqual(host.morphLayer?.appKitLayer?.cornerRadius, 7)
+        XCTAssertNil(host.morphImage)
+        layer.contents = "text"
+        XCTAssertNil(host.morphImage)
+        for view in [host, control] { view.layer?.contents = image(6, 4) }
+        XCTAssertEqual(host.morphImage?.width, 6)
+        XCTAssertNil(control.morphImage)
+    }
+
     func testAFrameIsObservedUntilItIsStopped() {
         let view = LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
         var changes = 0
@@ -173,7 +158,7 @@ final class PortableLayerHostsTests: XCTestCase {
         let menu = LoomMenuPresenter(entries: [LoomMenuEntry(title: "One")], style: .init(backdrop: .veil, dark: false, fill: .white)) { _ in
             LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), trust: .app, rendersInitially: false)
         }
-        menu.show(event: Event(.secondaryDown, 10, 10, in: window), from: owner)
+        menu.show(event: HostEvent(.secondaryDown, at: CGPoint(x: 10, y: 10), in: window), from: owner)
         let frames = window.openMenuFrames
         XCTAssertEqual(frames.count, 1)
         let hosts = window.root.subviews.flatMap(\.subviews).filter { $0.subviews.first is LoomMenuPanel }

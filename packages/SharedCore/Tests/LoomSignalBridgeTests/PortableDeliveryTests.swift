@@ -11,36 +11,6 @@ import XCTest
 final class PortableDeliveryTests: XCTestCase {
     private let returnKey: UInt16 = 36, escapeKey: UInt16 = 53
 
-    private final class Event: LoomInputEvent {
-        let eventKind: LoomEventKind
-        let eventWindow: LoomHostWindow?
-        let locationInWindow: CGPoint
-        let keyCode: UInt16
-        var eventPhase: LoomEventPhase { [] }
-        var eventMomentum: LoomEventPhase { [] }
-        let eventModifiers: LoomModifierFlags
-        var rawScrollDelta: (x: Double, y: Double, count: Int) { (0, 0, 0) }
-        var timestamp: TimeInterval { 0 }
-        var eventNumber: Int { 0 }
-        var clickCount: Int { 1 }
-        var deltaX: CGFloat { 0 }
-        var deltaY: CGFloat { 0 }
-        var scrollingDeltaX: CGFloat { 0 }
-        var scrollingDeltaY: CGFloat { -10 }
-        var hasPreciseScrollingDeltas: Bool { true }
-        var isDirectionInvertedFromDevice: Bool { false }
-        var magnification: CGFloat { 0 }
-        var rotation: Float { 0 }
-        var isARepeat: Bool { false }
-        let characters: String?
-        var charactersIgnoringModifiers: String? { characters }
-
-        init(_ kind: LoomEventKind, key: UInt16 = 0, characters: String? = nil, modifiers: LoomModifierFlags = [], in window: LoomViewWindow) {
-            (eventKind, eventWindow, locationInWindow, keyCode) = (kind, window, CGPoint(x: 50, y: 50), key)
-            (self.characters, eventModifiers) = (characters, modifiers)
-        }
-    }
-
     private final class TextInput: LoomDocumentTextInput {
         var keys: [UInt16] = [], commands: [String] = []
         var string = ""
@@ -82,7 +52,7 @@ final class PortableDeliveryTests: XCTestCase {
             event.platformEvent.map { child?.parentHost?.deliver($0) }
             return true
         }
-        for kind in [LoomEventKind.primaryDown, .primaryDragged, .primaryUp] { _ = window.send(Event(kind, in: window)) }
+        for kind in [LoomEventKind.primaryDown, .primaryDragged, .primaryUp] { _ = window.send(HostEvent(kind, in: window)) }
         XCTAssertEqual(offered, 3)
         XCTAssertEqual(received, [.primaryDown, .primaryDragged, .primaryUp])
     }
@@ -96,7 +66,7 @@ final class PortableDeliveryTests: XCTestCase {
             event.platformEvent.map { child?.parentHost?.deliver($0) }
             return true
         }
-        _ = window.send(Event(.scroll, in: window))
+        _ = window.send(HostEvent(.scroll, in: window))
         XCTAssertEqual([offered, received], [1, 1])
     }
 
@@ -109,7 +79,7 @@ final class PortableDeliveryTests: XCTestCase {
             view.deliver(event)
             return .invoked
         }
-        _ = window.send(Event(.primaryDown, in: window))
+        _ = window.send(HostEvent(.primaryDown, in: window))
         XCTAssertEqual([handled, received], [1, 1])
     }
 
@@ -122,15 +92,15 @@ final class PortableDeliveryTests: XCTestCase {
             view.deliver(event)
             return .invoked
         }
-        _ = window.send(Event(.keyDown, key: returnKey, in: window))
+        _ = window.send(HostEvent(.keyDown, key: returnKey, in: window))
         XCTAssertEqual(handled, 1)
         XCTAssertEqual(input.keys, [returnKey])
 
         input.mark("ni", selecting: input.selection, replacing: input.selection)
-        view.deliver(try XCTUnwrap(Event(.keyDown, key: returnKey, in: window).platformEvent))
+        view.deliver(try XCTUnwrap(HostEvent(.keyDown, key: returnKey, in: window).platformEvent))
         XCTAssertEqual([input.string, "\(input.markedRange.location)"], ["ni", "\(NSNotFound)"])
         input.mark("ni", selecting: input.selection, replacing: input.selection)
-        view.deliver(try XCTUnwrap(Event(.keyDown, key: escapeKey, in: window).platformEvent))
+        view.deliver(try XCTUnwrap(HostEvent(.keyDown, key: escapeKey, in: window).platformEvent))
         XCTAssertEqual([input.string, "\(input.markedRange.location)"], ["", "\(NSNotFound)"])
         XCTAssertEqual(input.keys, [returnKey])
     }
@@ -140,7 +110,7 @@ final class PortableDeliveryTests: XCTestCase {
         view.documentTextInput = input
         var selected: String? = "from a message"
         let selection = Hosts.current.focusAnchor(copied: { selected.map { _ = board.copy($0) } }, resigned: { selected = nil })
-        func copy() { _ = window.send(Event(.keyDown, key: 8, characters: "c", modifiers: .command, in: window)) }
+        func copy() { _ = window.send(HostEvent(.keyDown, key: 8, characters: "c", modifiers: .command, in: window)) }
         board.copy("before")
         copy()
         XCTAssertEqual(board.string(forType: .string), "before")
