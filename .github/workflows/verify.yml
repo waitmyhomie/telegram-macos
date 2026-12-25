@@ -1,0 +1,122 @@
+name: Verify packages
+on:
+  push:
+    branches: [editor-check-2]
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q imagemagick ffmpeg libasound2-dev libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb clang-18 lld-18 lld llvm-18 cmake ninja-build meson nasm gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: More sources
+        run: |
+          git config submodule.submodules/tg_owt.url https://github.com/macosswift/tg_owt.git
+          git config submodule.submodules/tgcalls.url https://github.com/TelegramMessenger/tgcalls.git
+          git submodule update --init --depth 1 -- submodules/tg_owt submodules/tgcalls submodules/tlottie third-party/widget-sandbox third-party/twidget submodules/libprisma
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/td/td
+      - uses: actions/cache@v4
+        with:
+          path: |
+            core-xprojects/calls/build
+            core-xprojects/ffmpeg/build
+          key: calls-1-${{ hashFiles('core-xprojects/calls/**/*.py', 'core-xprojects/calls/**/CMakeLists.txt', '.gitmodules') }}
+      - name: Engine
+        run: |
+          engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          python -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: App
+        run: |
+          set +e +o pipefail
+          export CC=clang-18 CXX=clang++-18
+          for n in 1 2 3; do
+            python3 -B packages/TelegramHost/build.py --engine "$TELEGRAM_ENGINE" > app.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' app.log | grep -aE "error: |fatal|Build complete|cannot be accessed" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            tail -15 app.log | cut -c1-300 | sed "s/^/FACT tail /"
+          done
+          exit $r
+      - name: Look
+        run: |
+          set +e +o pipefail
+          mkdir -p shots empty; app=packages/TelegramHost/.build/debug/Telegram
+          export LD_LIBRARY_PATH=$(dirname $(ls core-xprojects/calls/build/*/lib/libcall_engine.so | head -1)):$PWD/packages/Loom/Devkit/gpui/target/release
+          convert -size 1200x800 gradient:'#3b82f6-#f97316' -fill white -draw 'circle 600,400 600,250' photo.jpg
+          ffmpeg -v error -f lavfi -i testsrc2=size=960x540:rate=30:duration=6 -f lavfi -i sine=440:duration=6 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest film.mp4
+          cat > look.py <<'P'
+          import json,os,subprocess
+          here=os.getcwd()
+          def look(name,screen,*steps,peer=None):
+              env=dict(os.environ,EDITOR_PHOTO=here+'/photo.jpg',EDITOR_FILM=here+'/film.mp4',EDITOR_OUT=f'{here}/shots/{name}.out')
+              cmd=['xvfb-run','-a',os.environ['APP'],'--root',f'{here}/root-{name}','--sample',here+'/empty','--day','--size','1100x760','--open',screen]
+              if peer: cmd+=['--peer',str(peer)]
+              cmd+=['--wait','6',*steps,'--shot',f'shots/{name}.png','--tree',f'shots/{name}.json']
+              try: r=subprocess.run(cmd,env=env,capture_output=True,text=True,errors='replace',timeout=150); code,log=r.returncode,r.stdout+r.stderr
+              except subprocess.TimeoutExpired as e: code,log='timeout',str(e.stderr)[-1500:]
+              print('FACT',name,'exit',code); [print('FACT    ',l[:260]) for l in log.splitlines() if l.strip()][-14:]
+              try: t=json.load(open(f'shots/{name}.json'))
+              except Exception as e: print('FACT    no tree',e); return []
+              print('FACT    ',len(t),'elements; ids',sorted({str(e['id'])[-60:] for e in t if e.get('id')})[:60]); return t
+          def ends(t,s): return next((e['id'] for e in t if str(e.get('id','')).endswith(s)),None)
+          stroke=['--mouse-down','400,300','--mouse-drag','500,420','--mouse-drag','600,380','--mouse-drag','720,320','--mouse-up','720,320','--wait','1']
+          look('paint','check.paint'); look('paint-drawn','check.paint',*stroke); look('paint-done','check.paint',*stroke,'--tap','done','--wait','5')
+          look('crop','check.crop'); look('crop-done','check.crop','--tap','done','--wait','5'); look('film','check.film')
+          friend=7770002; drop=['--drop',f'700,400,{here}/photo.jpg','--wait','5']
+          t=look('send','chat.screen',*drop,peer=friend)
+          p,c=ends(t,'paint'),ends(t,'crop'); print('FACT buttons',p,c)
+          if p:
+              look('send-paint','chat.screen',*drop,'--tap',p,'--wait','4',*stroke,peer=friend)
+              look('send-painted','chat.screen',*drop,'--tap',p,'--wait','4',*stroke,'--tap','done','--wait','6',peer=friend)
+          if c: look('send-crop','chat.screen',*drop,'--tap',c,'--wait','4',peer=friend)
+          v=look('send-film','chat.screen','--drop',f'700,400,{here}/film.mp4','--wait','6',peer=friend); c=ends(v,'crop')
+          if c: look('send-film-editor','chat.screen','--drop',f'700,400,{here}/film.mp4','--wait','6','--tap',c,'--wait','5',peer=friend)
+          P
+          APP=$PWD/$app python3 look.py
+          ls -la shots | sed 's/^/FACT    /'; file shots/*.out | sed 's/^/FACT    /'
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
+      - name: Tests
+        run: |
+          set +e +o pipefail
+          export LIBRARY_PATH=$(dirname $(ls $PWD/core-xprojects/calls/build/*/lib/libcall_engine.so | head -1)); export LD_LIBRARY_PATH=$LIBRARY_PATH CLIENT_CALLS_LIBRARY=$LIBRARY_PATH
+          swift test --package-path packages/AppWiring --scratch-path .build/w -Xlinker -L$LIBRARY_PATH > w.log 2>&1; r=$?
+          grep -aE "error: |Build complete|Executed|Fatal" w.log | grep -v SwiftCompile | sort -u | cut -c1-300 | tail -20 | sed 's/^/FACT W /'
+          exit $r
