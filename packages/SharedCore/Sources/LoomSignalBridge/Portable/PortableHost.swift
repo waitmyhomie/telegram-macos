@@ -449,7 +449,7 @@ final class PortableHosts: HostProvider {
         return PlatformImage(width: picture.width, height: picture.height, scale: CGFloat(picture.width) / image.size.width, storage: picture.storage)
     }
 
-    func spriteProgram(_ name: String) -> SpriteProgram? { nil }
+    func spriteProgram(_ name: String) -> SpriteProgram? { name == "lockdown" ? LockdownPainter() : nil }
     func spriteSurface(_ program: SpriteProgram?, framebufferOnly: Bool, hasBackdrop: Bool, onResize: @escaping (CGSize) -> Void) -> SpriteSurface { PortableSurface(onResize: onResize) }
     func texturePainter(vertex: String, fragment: String, images: [String]) -> TexturePainter? { RainPainter(vertex: vertex, fragment: fragment, images: images) }
 
