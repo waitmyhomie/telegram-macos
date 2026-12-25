@@ -43,17 +43,23 @@ def drop(*files):
     return ['--drop', '700,400,' + ','.join(f'{here}/media/{f}' for f in files), '--wait', '5']
 
 
+group, channel = (1 << 32) + 7770100, (2 << 32) + 7770200
+W = lambda n: ['--wait', str(n)]
+C = lambda x, y, n=3: ['--click', f'{x},{y}', *W(n)]
+S = lambda dy, x=700, n=3: ['--scroll', f'{x},400,0,{dy}', *W(n)]
+chat = lambda name, steps, p=friend: (name, 'chat.screen', steps, p)
 jobs = [
-    ('chat', 'chat.screen', [], friend), ('chat-up', 'chat.screen', ['--scroll', '700,400,0,900', '--wait', '3'], friend),
-    ('group', 'chat.screen', [], group), ('group-up', 'chat.screen', ['--scroll', '700,400,0,700', '--wait', '3'], group),
-    ('channel', 'chat.screen', [], channel), ('saved', 'chat.screen', [], own),
-    ('send-text', 'chat.screen', ['--type', 'Hello from Windows', '--key', 'return', '--wait', '3'], friend),
-    ('send-photo', 'chat.screen', drop('photo.jpg'), friend),
-    *[(f'profile-{n}', 'peerinfo.root', [], p) for n, p in (('friend', friend), ('group', group), ('channel', channel), ('own', own))],
-    *[(p, p, [], None) for p in """settings.root settings.general settings.notifications settings.privacy settings.privacy.messages settings.blocked settings.sessions settings.twostep
-        settings.data_storage settings.auto_download settings.network_usage storage.usage storage.chats proxy.list proxy.edit settings.language settings.appearance settings.skins
-        settings.lockdown settings.archive settings.shortcuts settings.litemode settings.username settings.editAccountInfo settings.logout settings.about stickers.installed
-        calls.recent calls.settings calls.groupsettings calls.rating""".split()],
+    chat('attach-menu', C(332, 768)), chat('emoji-panel', C(1017, 768)), chat('chat-menu', C(1064, 32)), chat('chat-search', C(1024, 32)),
+    chat('call-start', C(984, 32, 6)),
+    chat('music', C(853, 461, 3)), chat('gif-open', C(920, 186, 4)), chat('message-menu', ['--menu', '1000,722', *W(3)]),
+    chat('chat-up1', S(-500)), chat('chat-up2', S(-1500)), chat('chat-up3', S(-4000)), chat('chat-down', S(1500)),
+    chat('film-2s', C(871, 180, 2), own), chat('film-6s', C(871, 180, 6), own), chat('saved-up', S(-1500), own),
+    chat('group', [], group), chat('group-up1', S(-600), group), chat('group-up2', S(-2000), group), chat('group-down', S(2000), group), chat('channel', [], channel),
+    chat('profile-friend', C(340, 32, 4)), chat('profile-group', C(340, 32, 4), group), chat('profile-channel', C(340, 32, 4), channel), chat('profile-friend-down', C(340, 32, 4) + S(-600)),
+    ('tab-contacts', 'settings.root', C(55, 758), None), ('tab-calls', 'settings.root', C(117, 758), None), ('new-call', 'calls.recent', C(698, 467, 4), None),
+    ('my-profile', 'settings.root', C(690, 291, 4), None), ('add-account', 'settings.root', C(400, 240, 5), None), ('settings-down', 'settings.root', S(-900), None),
+    ('stickers-page', 'settings.root', C(690, 690, 4), None), ('folders', 'settings.root', C(690, 731, 4), None), ('wallpapers', 'settings.appearance', C(690, 505, 5), None),
+    ('log-out', 'settings.logout', C(550, 557, 6), None), ('hidden-chats', 'settings.privacy', C(690, 172, 4), None), ('lockdown-on', 'settings.lockdown', C(1015, 57, 4), None),
 ]
 os.makedirs('shots', exist_ok=True)
 def clip(*files):
@@ -62,9 +68,9 @@ def clip(*files):
 
 
 paste = ['--key', 'ctrl-v', '--wait', '5']
-for name, files, more in (('paste-photo', ['photo.jpg'], []), ('paste-photo-send', ['photo.jpg'], ['--key', 'return', '--wait', '5']), ('paste-photos', ['photo.jpg', 'photo.png'], []),
-                          ('paste-video', ['video.mp4'], []), ('paste-video-send', ['video.mp4'], ['--key', 'return', '--wait', '8']), ('paste-file', ['notes.txt'], []),
-                          ('paste-file-send', ['notes.txt'], ['--key', 'return', '--wait', '5']), ('paste-audio', ['audio.m4a'], []), ('paste-sticker', ['sticker.tgs'], [])):
+for name, files, more in (('photo-hover', ['photo.jpg'], ['--hover', '550,392', *W(2)]), ('photo-click', ['photo.jpg'], C(550, 392, 5)), ('photo-actions', ['photo.jpg'], ['--tap', 'actionsButton', *W(3)]),
+                          ('send-menu', ['photo.jpg'], ['--menu', '677,533', *W(3)]), ('photos-send', ['photo.jpg', 'photo.png'], ['--key', 'return', *W(6)]),
+                          ('film-click', ['video.mp4'], C(550, 392, 5)), ('audio-send', ['audio.m4a'], ['--wait', '4', '--key', 'return', *W(6)]), ('sticker-send', ['sticker.tgs'], ['--wait', '4', '--key', 'return', *W(6)])):
     try:
         clip(*files)
         look(name, 'chat.screen', *paste, *more, peer=friend)
@@ -73,7 +79,7 @@ for name, files, more in (('paste-photo', ['photo.jpg'], []), ('paste-photo-send
 with ThreadPoolExecutor(2) as pool:
     for done in [pool.submit(look, name, screen, *steps, peer=peer) for name, screen, steps, peer in jobs]:
         done.result()
-for name, steps in (('sign-in', []), ('sign-in-qr', ['--key', 'tab', '--wait', '1'])):
+for name, steps in (('sign-in-phone', C(550, 579)), ('sign-in-number', C(550, 579) + ['--type', '4915112345678', *W(2)]), ('sign-in-next', C(550, 579) + ['--type', '4915112345678', '--key', 'return', *W(6)]), ('sign-in-proxy', C(1070, 27))):
     try:
         signed_out(name, *steps)
     except Exception as e:
