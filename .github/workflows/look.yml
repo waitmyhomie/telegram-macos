@@ -1,0 +1,43 @@
+name: Look at the app on Windows
+on:
+  push:
+    branches: [windows-app-look]
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, sparse-checkout: "check\nResources/tgs" }
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: 'D:/app', run-id: 51836099343, github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: helpers, path: 'D:/helpers', run-id: 51816303968, github-token: '${{ github.token }}' }
+      - name: Media
+        run: |
+          command -v ffmpeg || choco install -y --no-progress ffmpeg > /dev/null
+          mkdir -p check/media && cd check/media
+          ffmpeg -v error -f lavfi -i "gradients=s=1200x800:c0=0x3b82f6:c1=0xf97316:d=1" -frames:v 1 photo.jpg
+          ffmpeg -v error -f lavfi -i testsrc2=s=800x600 -frames:v 1 photo.png
+          ffmpeg -v error -f lavfi -i testsrc2=s=640x360:r=30:d=3 -f lavfi -i sine=440:d=3 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest video.mp4
+          ffmpeg -v error -f lavfi -i testsrc=s=400x400:r=30:d=2 -c:v libx264 -pix_fmt yuv420p -an animation.mp4
+          ffmpeg -v error -f lavfi -i sine=440:d=3 -c:a aac audio.m4a
+          echo "Notes for the sample chat" > notes.txt
+          cp "$(ls ../../Resources/tgs/*.tgs | head -1)" sticker.tgs; ls -la | sed 's/^/FACT /'
+      - name: Look
+        run: |
+          set +e +o pipefail
+          cp -r /d/helpers/. /d/app/ 2>/dev/null; ls /d/app/*.exe | sed 's/^/FACT /'
+          cd check && PYTHONUTF8=1 python look.py D:/app/Telegram.exe
+          powershell -c "Get-WinEvent -FilterHashtable @{LogName='Application';Level=2} -MaxEvents 6 -ErrorAction SilentlyContinue | ForEach-Object { 'FACT event ' + \$_.Message.Substring(0,[Math]::Min(500,\$_.Message.Length)).Replace([Environment]::NewLine,' ') }"
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: check/shots }
