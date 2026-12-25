@@ -30,7 +30,7 @@ jobs:
         run: |
           git clone -q --depth 1 -b "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" /d/t && cd /d/t
           git config submodule.submodules/tg_owt.url https://github.com/macosswift/tg_owt.git
-          git submodule update --init --depth 1 -- packages/Loom submodules/tg_owt submodules/tgcalls submodules/tlottie third-party/widget-sandbox third-party/twidget submodules/libprisma
+          git submodule update --init --depth 1 -- packages/Loom submodules/tg_owt submodules/tgcalls submodules/tlottie submodules/tinyasr third-party/widget-sandbox third-party/twidget submodules/libprisma
           rm -rf submodules/telegram-ios
           git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
           git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine third-party/td/td
