@@ -1,0 +1,365 @@
+diff --git a/submodules/Postbox/Sources/MediaBox.swift b/submodules/Postbox/Sources/MediaBox.swift
+index 409b5074483..c4f8d5e120f 100644
+--- a/submodules/Postbox/Sources/MediaBox.swift
++++ b/submodules/Postbox/Sources/MediaBox.swift
+@@ -400,7 +400,7 @@ public final class MediaBox {
+             case .shortLived:
+                 cacheString = "short-cache"
+         }
+-        return ResourceStorePaths(partial:  "\(self.basePath)/\(cacheString)/\(fileNameForId(id))_partial:\(representationId)", complete: "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representationId)")
++        return ResourceStorePaths(partial:  "\(self.basePath)/\(cacheString)/\(MediaBoxCacheFileName.encoded("\(fileNameForId(id))_partial:\(representationId)"))", complete: "\(self.basePath)/\(cacheString)/\(MediaBoxCacheFileName.encoded("\(fileNameForId(id)):\(representationId)"))")
+     }
+     
+     @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
+@@ -416,7 +416,7 @@ public final class MediaBox {
+             case .shortLived:
+                 cacheString = "short-cache"
+         }
+-        return "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representationId)"
++        return "\(self.basePath)/\(cacheString)/\(MediaBoxCacheFileName.encoded("\(fileNameForId(id)):\(representationId)"))"
+     }
+     
+     @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
+@@ -432,7 +432,7 @@ public final class MediaBox {
+         case .shortLived:
+             cacheString = "short-cache"
+         }
+-        return "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representation.uniqueId)"
++        return "\(self.basePath)/\(cacheString)/\(MediaBoxCacheFileName.encoded("\(fileNameForId(id)):\(representation.uniqueId)"))"
+     }
+     
+     @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
+@@ -448,7 +448,7 @@ public final class MediaBox {
+         case .shortLived:
+             cacheString = "short-cache"
+         }
+-        return "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representationId)"
++        return "\(self.basePath)/\(cacheString)/\(MediaBoxCacheFileName.encoded("\(fileNameForId(id)):\(representationId)"))"
+     }
+     
+     @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
+@@ -590,7 +590,8 @@ public final class MediaBox {
+         }
+         for folder in ["cache", "short-cache"] {
+             let directory = basePath + "/" + folder
+-            MediaBox.enumerateDirectory(directory) { entry in
++            MediaBox.enumerateDirectory(directory) { fileName in
++                let entry = MediaBoxCacheFileName.decoded(fileName)
+                 var index = entry.startIndex
+                 while let colon = entry[index...].firstIndex(of: ":") {
+                     var owner = String(entry[entry.startIndex ..< colon])
+@@ -598,7 +599,7 @@ public final class MediaBox {
+                         owner.removeLast("_partial".count)
+                     }
+                     if names.contains(owner) {
+-                        result[owner, default: []].append(directory + "/" + entry)
++                        result[owner, default: []].append(directory + "/" + fileName)
+                         return
+                     }
+                     index = entry.index(after: colon)
+@@ -910,7 +911,7 @@ public final class MediaBox {
+                 let symlinkPath = paths.complete + ".\(pathExtension)"
+                 guard self.resourceStorageAccess.performNow(id.stringRepresentation, recording: symlinkPath, {
+                     if fileSize(symlinkPath) == nil {
+-                        let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
++                        link(paths.complete, symlinkPath)
+                     }
+                 }) else { return nil }
+                 return symlinkPath
+@@ -942,7 +943,7 @@ public final class MediaBox {
+                         let symlinkPath = paths.complete + ".\(pathExtension)"
+                         guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
+                             if fileSize(symlinkPath) == nil {
+-                                let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
++                                link(paths.complete, symlinkPath)
+                             }
+                         }) else {
+                             subscriber.putCompletion()
+@@ -977,7 +978,7 @@ public final class MediaBox {
+                                             let symlinkPath = paths.complete + ".\(pathExtension)"
+                                             guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
+                                                 if fileSize(symlinkPath) == nil {
+-                                                    let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
++                                                    link(paths.complete, symlinkPath)
+                                                 }
+                                             }) else {
+                                                 subscriber.putCompletion()
+@@ -1623,7 +1624,7 @@ public final class MediaBox {
+                         let symlinkPath = paths.complete + ".\(pathExtension)"
+                         guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
+                             if fileSize(symlinkPath) == nil {
+-                                let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
++                                link(paths.complete, symlinkPath)
+                             }
+                         }) else { subscriber.putCompletion(); return }
+                         subscriber.putNext(MediaResourceData(path: symlinkPath, offset: 0, size: size, complete: true))
+@@ -1653,7 +1654,7 @@ public final class MediaBox {
+                                     let symlinkPath = data.storagePath + ".\(pathExtension)"
+                                     guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
+                                         if fileSize(symlinkPath) == nil {
+-                                            let _ = try? FileManager.default.linkItem(atPath: data.storagePath, toPath: symlinkPath)
++                                            link(data.storagePath, symlinkPath)
+                                         }
+                                     }) else { subscriber.putCompletion(); return }
+                                     subscriber.putNext(MediaResourceData(path: symlinkPath, offset: data.offset, size: data.size, complete: data.complete))
+@@ -1822,7 +1823,7 @@ public final class MediaBox {
+                         let symlinkPath = paths.complete + ".\(pathExtension)"
+                         guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
+                             if fileSize(symlinkPath) == nil {
+-                                let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
++                                link(paths.complete, symlinkPath)
+                             }
+                         }) else { subscriber.putCompletion(); return }
+                         subscriber.putNext(MediaResourceData(path: symlinkPath, offset: 0, size: size, complete: true))
+@@ -1852,7 +1853,7 @@ public final class MediaBox {
+                                     let symlinkPath = data.storagePath + ".\(pathExtension)"
+                                     guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
+                                         if fileSize(symlinkPath) == nil {
+-                                            let _ = try? FileManager.default.linkItem(atPath: data.storagePath, toPath: symlinkPath)
++                                            link(data.storagePath, symlinkPath)
+                                         }
+                                     }) else { subscriber.putCompletion(); return }
+                                     subscriber.putNext(MediaResourceData(path: symlinkPath, offset: data.offset, size: data.size, complete: data.complete))
+@@ -2310,7 +2311,7 @@ public final class MediaBox {
+                 if let enumerator = FileManager.default.enumerator(at: URL(fileURLWithPath: self.basePath + "/cache"), includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants], errorHandler: nil) {
+                     loop: for url in enumerator {
+                         if let url = url as? URL {
+-                            if let prefix = url.lastPathComponent.components(separatedBy: ":").first, excludePrefixes.contains(prefix) {
++                            if let prefix = MediaBoxCacheFileName.decoded(url.lastPathComponent).components(separatedBy: ":").first, excludePrefixes.contains(prefix) {
+                                 continue loop
+                             }
+                             
+@@ -2326,7 +2327,7 @@ public final class MediaBox {
+                     if let enumerator = FileManager.default.enumerator(at: URL(fileURLWithPath: directoryPath), includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey], options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants], errorHandler: nil) {
+                         loop: for url in enumerator {
+                             if let url = url as? URL {
+-                                if let prefix = url.lastPathComponent.components(separatedBy: ":").first, excludePrefixes.contains(prefix) {
++                                if let prefix = MediaBoxCacheFileName.decoded(url.lastPathComponent).components(separatedBy: ":").first, excludePrefixes.contains(prefix) {
+                                     continue loop
+                                 }
+                                 
+@@ -2346,7 +2347,7 @@ public final class MediaBox {
+                 if let enumerator = FileManager.default.enumerator(at: URL(fileURLWithPath: self.basePath + "/short-cache"), includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants], errorHandler: nil) {
+                     loop: for url in enumerator {
+                         if let url = url as? URL {
+-                            if let prefix = url.lastPathComponent.components(separatedBy: ":").first, excludePrefixes.contains(prefix) {
++                            if let prefix = MediaBoxCacheFileName.decoded(url.lastPathComponent).components(separatedBy: ":").first, excludePrefixes.contains(prefix) {
+                                 continue loop
+                             }
+                             
+diff --git a/submodules/Postbox/Sources/MediaBoxCacheFileName.swift b/submodules/Postbox/Sources/MediaBoxCacheFileName.swift
+new file mode 100644
+index 00000000000..1264f618279
+--- /dev/null
++++ b/submodules/Postbox/Sources/MediaBoxCacheFileName.swift
+@@ -0,0 +1,21 @@
++import Foundation
++
++/// The name of a cached representation is `<resource>:<representation>`. Windows reads `<file>:<name>` as a stream of
++/// `<file>` and refuses to rename or link a file to it, so there the colon is stored as U+F03A, as Cygwin and WSL do.
++enum MediaBoxCacheFileName {
++    static func encoded(_ name: String) -> String {
++        #if os(Windows)
++        return name.replacingOccurrences(of: ":", with: "\u{F03A}")
++        #else
++        return name
++        #endif
++    }
++
++    static func decoded(_ name: String) -> String {
++        #if os(Windows)
++        return name.replacingOccurrences(of: "\u{F03A}", with: ":")
++        #else
++        return name
++        #endif
++    }
++}
+diff --git a/submodules/Postbox/Sources/MediaBoxEncryptionMigration.swift b/submodules/Postbox/Sources/MediaBoxEncryptionMigration.swift
+index b45f9586be2..ba60117228b 100644
+--- a/submodules/Postbox/Sources/MediaBoxEncryptionMigration.swift
++++ b/submodules/Postbox/Sources/MediaBoxEncryptionMigration.swift
+@@ -40,7 +40,7 @@ final class MediaBoxEncryptionMigrationGroup {
+     func resourceIds(isRepresentation: Bool) -> Set<String> {
+         var result = Set<String>()
+         for name in self.names {
+-            var id = name
++            var id = isRepresentation ? MediaBoxCacheFileName.decoded(name) : name
+             if isRepresentation, let separator = id.firstIndex(of: ":") {
+                 id = String(id[id.startIndex ..< separator])
+             }
+diff --git a/submodules/Postbox/Tests/MediaBoxCacheFileNameTests.swift b/submodules/Postbox/Tests/MediaBoxCacheFileNameTests.swift
+new file mode 100644
+index 00000000000..fc27fcf01bf
+--- /dev/null
++++ b/submodules/Postbox/Tests/MediaBoxCacheFileNameTests.swift
+@@ -0,0 +1,170 @@
++import Foundation
++import XCTest
++import SwiftSignalKit
++@testable import Postbox
++
++/// A cached representation is stored as `<resource>:<representation>`. On every system the file has to be found
++/// again without a second fetch, get a link with an extension, and go away together with its resource.
++final class MediaBoxCacheFileNameTests: XCTestCase {
++    private final class TestResource: MediaResource {
++        let id: MediaResourceId
++
++        init(_ id: String) {
++            self.id = MediaResourceId(id)
++        }
++
++        var size: Int64? {
++            return nil
++        }
++
++        var streamable: Bool {
++            return false
++        }
++
++        var headerSize: Int32 {
++            return 0
++        }
++
++        func isEqual(to: MediaResource) -> Bool {
++            return (to as? TestResource)?.id == self.id
++        }
++    }
++
++    private struct TestRepresentation: CachedMediaResourceRepresentation {
++        let keepDuration: CachedMediaRepresentationKeepDuration
++        let uniqueId: String
++
++        func isEqual(to: CachedMediaResourceRepresentation) -> Bool {
++            return self.uniqueId == to.uniqueId
++        }
++    }
++
++    private static let tempBoxInitialized: Bool = {
++        TempBox.initializeShared(basePath: NSTemporaryDirectory() + "MediaBoxCacheFileNameTests-TempBox", processType: "tests", launchSpecificId: Int64(Date().timeIntervalSince1970 * 1000))
++        return true
++    }()
++
++    private let bytes = Data([0xff, 0xd8, 0xff, 0xd9])
++    private let representations = [
++        TestRepresentation(keepDuration: .general, uniqueId: "cached"),
++        TestRepresentation(keepDuration: .general, uniqueId: "2animated-sticker-v18-1-w:72.0-h:72.0-f1"),
++        TestRepresentation(keepDuration: .shortLived, uniqueId: "slot:1")
++    ]
++
++    private var basePath: String!
++    private var mediaBox: MediaBox!
++
++    override func setUp() {
++        super.setUp()
++        XCTAssertTrue(MediaBoxCacheFileNameTests.tempBoxInitialized)
++        self.basePath = NSTemporaryDirectory() + "MediaBoxCacheFileNameTests-" + UUID().uuidString
++        try? FileManager.default.createDirectory(atPath: self.basePath, withIntermediateDirectories: true)
++        self.mediaBox = MediaBox(basePath: self.basePath, isMainProcess: false)
++        self.waitForStorage()
++    }
++
++    override func tearDown() {
++        self.waitForStorage()
++        self.mediaBox = nil
++        let _ = try? FileManager.default.removeItem(atPath: self.basePath)
++        super.tearDown()
++    }
++
++    private func waitForStorage() {
++        for storageBox in [self.mediaBox.storageBox, self.mediaBox.cacheStorageBox] {
++            let opened = self.expectation(description: "storage")
++            let disposable = storageBox.get(ids: []).start(completed: {
++                opened.fulfill()
++            })
++            self.wait(for: [opened], timeout: 10.0)
++            disposable.dispose()
++        }
++    }
++
++    private func store(_ resource: MediaResource, _ representation: CachedMediaResourceRepresentation) {
++        let stored = self.expectation(description: "stored")
++        self.mediaBox.storeCachedResourceRepresentation(resource, representationId: representation.uniqueId, keepDuration: representation.keepDuration, data: self.bytes, completion: { path in
++            XCTAssertFalse(path.isEmpty)
++            stored.fulfill()
++        })
++        self.wait(for: [stored], timeout: 10.0)
++    }
++
++    private func load(_ resource: MediaResource, _ representation: CachedMediaResourceRepresentation, pathExtension: String? = nil) -> MediaResourceData? {
++        let loaded = self.expectation(description: "loaded")
++        var result: MediaResourceData?
++        let disposable = self.mediaBox.cachedResourceRepresentation(resource, representation: representation, pathExtension: pathExtension, complete: true).start(next: { data in
++            if data.complete && result == nil {
++                result = data
++                loaded.fulfill()
++            }
++        })
++        self.wait(for: [loaded], timeout: 5.0)
++        disposable.dispose()
++        return result
++    }
++
++    private func contents(_ data: MediaResourceData?) -> Data? {
++        return data.flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0.storagePath)) }
++    }
++
++    private func files() -> [String] {
++        return ["cache", "short-cache"].flatMap { (try? FileManager.default.contentsOfDirectory(atPath: self.basePath + "/" + $0)) ?? [] }
++    }
++
++    func testRepresentationIsFetchedOnce() {
++        let fetchCount = Atomic<Int>(value: 0)
++        self.mediaBox.fetchCachedResourceRepresentation = { [bytes] _, _ in
++            return Signal { subscriber in
++                let _ = fetchCount.modify { $0 + 1 }
++                let file = TempBox.shared.tempFile(fileName: "image.jpg")
++                try? bytes.write(to: URL(fileURLWithPath: file.path))
++                subscriber.putNext(.tempFile(file))
++                subscriber.putCompletion()
++                return EmptyDisposable
++            }
++        }
++        for representation in self.representations {
++            XCTAssertEqual(self.contents(self.load(TestResource("map"), representation)), self.bytes, representation.uniqueId)
++            XCTAssertEqual(self.contents(self.load(TestResource("map"), representation)), self.bytes, representation.uniqueId)
++        }
++        XCTAssertEqual(fetchCount.with { $0 }, self.representations.count)
++        XCTAssertEqual(self.files().count, self.representations.count)
++    }
++
++    func testRepresentationGetsALinkWithAnExtension() {
++        let resource = TestResource("map")
++        self.store(resource, self.representations[0])
++        let linked = self.load(resource, self.representations[0], pathExtension: "jpg")
++        XCTAssertEqual(linked?.storagePath.hasSuffix(".jpg"), true)
++        XCTAssertEqual(self.contents(linked), self.bytes)
++    }
++
++    func testPurgeRemovesOnlyTheRepresentationsOfItsResource() {
++        for name in ["first", "second"] {
++            for representation in self.representations {
++                self.store(TestResource(name), representation)
++                XCTAssertEqual(self.contents(self.load(TestResource(name), representation)), self.bytes)
++            }
++        }
++        let purged = self.expectation(description: "purged")
++        self.mediaBox.purgeResourceStorage([MediaResourceId("first")], scanDirectories: true) {
++            purged.fulfill()
++        }
++        self.wait(for: [purged], timeout: 10.0)
++        XCTAssertEqual(self.files().count, self.representations.count)
++        XCTAssertTrue(self.files().allSatisfy { $0.hasPrefix("second") })
++    }
++
++    func testNamesAreReadBack() {
++        for name in ["map:cached", "map_partial:w:72.0-h:72.0", "plain"] {
++            let encoded = MediaBoxCacheFileName.encoded(name)
++            XCTAssertEqual(MediaBoxCacheFileName.decoded(encoded), name)
++            #if os(Windows)
++            XCTAssertFalse(encoded.contains(":"))
++            #else
++            XCTAssertEqual(encoded, name)
++            #endif
++        }
++    }
++}
