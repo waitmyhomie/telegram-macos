@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false, sparse-checkout: "check\nResources/tgs" }
       - uses: actions/download-artifact@v4
-        with: { name: app, path: 'D:/app', run-id: 51836099343, github-token: '${{ github.token }}' }
+        with: { name: app, path: 'D:/app', run-id: 51855948477, github-token: '${{ github.token }}' }
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with: { name: helpers, path: 'D:/helpers', run-id: 51816303968, github-token: '${{ github.token }}' }
@@ -34,7 +34,7 @@ jobs:
       - name: Look
         run: |
           set +e +o pipefail
-          cp -r /d/helpers/. /d/app/ 2>/dev/null; ls /d/app/*.exe | sed 's/^/FACT /'
+          ls /d/app/*.exe | sed 's/^/FACT /'
           cd check && PYTHONUTF8=1 python look.py D:/app/Telegram.exe
           powershell -c "Get-WinEvent -FilterHashtable @{LogName='Application';Level=2} -MaxEvents 6 -ErrorAction SilentlyContinue | ForEach-Object { 'FACT event ' + \$_.Message.Substring(0,[Math]::Min(500,\$_.Message.Length)).Replace([Environment]::NewLine,' ') }"
           exit 0
