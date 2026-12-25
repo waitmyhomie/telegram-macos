@@ -1,4 +1,3 @@
-import Cocoa
 import Foundation; import LoomCore; import LoomUI
 import PlatformServices
 import SwiftSignalKit
@@ -9,20 +8,19 @@ import XCTest
 final class InstantPageGifFocusTests: XCTestCase {
     private var previous: PlatformServicing!
     private var windows: HeadlessWindows!
-    private var first: NSWindow!
-    private var second: NSWindow!
-    private var host: NSView!
+    private var first: ReaderTestWindow!
+    private var second: ReaderTestWindow!
+    private var host: LoomHostView!
     private var file: URL!
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        _ = NSApplication.shared
         previous = Platform.current
         windows = HeadlessWindows()
         Platform.install(Platform.headless(windows: windows))
         first = makeWindow()
         second = makeWindow()
-        host = NSView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
+        host = LoomHostView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
         file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
         try Data().write(to: file)
     }
@@ -33,9 +31,8 @@ final class InstantPageGifFocusTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeWindow() -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 40, height: 40), styleMask: .borderless, backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+    private func makeWindow() -> ReaderTestWindow {
+        let window = makeReaderWindow(CGSize(width: 40, height: 40))
         windows.update(window) { $0 = PlatformWindowState(isKey: true, isVisible: true, isOrderedIn: true) }
         return window
     }
