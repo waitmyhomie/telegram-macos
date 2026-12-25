@@ -1,0 +1,97 @@
+name: The app on Windows
+on:
+  push:
+    branches: [windows-app-4]
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: 3
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: true
+  GIT_CONFIG_KEY_1: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_1: "git@github.com:"
+  GIT_CONFIG_KEY_2: core.symlinks
+  GIT_CONFIG_VALUE_2: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  app:
+    runs-on: windows-2025
+    timeout-minutes: 240
+    steps:
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Sources
+        run: |
+          git clone -q --depth 1 -b "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" /d/t && cd /d/t
+          git config submodule.submodules/tg_owt.url https://github.com/macosswift/tg_owt.git
+          git submodule update --init --depth 1 -- packages/Loom submodules/tg_owt submodules/tgcalls submodules/tlottie third-party/widget-sandbox third-party/twidget submodules/libprisma
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine third-party/td/td
+          P=https://raw.githubusercontent.com/lexeler/telegram-macos/2bb2d1e87e4991106aff6a5d4efeceea6515339c/patches
+          for f in nova-linux windows; do curl -fsSL "$P/widget-sandbox-$f.patch" -o "/d/$f.patch"; git -C third-party/widget-sandbox apply --ignore-whitespace "/d/$f.patch" && echo "FACT patched $f"; done
+          choco install -y --no-progress nasm make > /dev/null; python -m pip install -q meson ninja
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          git log -1 --format='FACT built from %H'
+      - name: Engine
+        run: |
+          cd /d/t
+          if ! command -v swift; then
+            S="$(cygpath "$LOCALAPPDATA")/Programs/Swift"
+            for d in "$S"/Toolchains/*/usr/bin "$S"/Runtimes/*/usr/bin; do ls -d "$d"; export PATH="$d:$PATH"; cygpath -w "$d" >> "$GITHUB_PATH"; done
+          fi
+          swift --version
+          python -B tools/engine/stage.py D:/e
+          test -f /d/e/Package.swift
+          rm -rf /d/e/cache/lean-*
+          L=core-xprojects/calls/build/x64/lib; mkdir -p $L; touch $L/call_engine.dll
+          for f in $(type -ap ccache sccache | sort -u); do mv "$f" "$f.aside" || mv "$f.exe" "$f.exe.aside"; done
+      - name: Compile
+        run: |
+          set +e +o pipefail
+          cd /d/t
+          for n in 1 2; do
+            python -B packages/TelegramHost/build.py --engine D:/e --scratch D:/b > /d/app.log 2>&1
+            sed 's/\x1b\[[0-9;]*m//g' /d/app.log | grep -aE "error: |fatal|Build complete|too long|call_engine" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT c$n /" | head -30
+            grep -aq "call_engine.lib" /d/app.log && break
+          done; tail -8 /d/app.log | cut -c1-300 | sed "s/^/FACT ctail /"
+      - name: The call library
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set +e +o pipefail
+          cd /d/t; L=core-xprojects/calls/build/x64/lib
+          for n in $(seq 1 80); do
+            for os in windows-2022 windows-2025; do
+              rm -rf /d/c; gh run download 51821527035 -R "$GITHUB_REPOSITORY" -n calls-$os -D /d/c 2>/dev/null && cp -r /d/c/. $L/ && ls -la $L | grep call_engine | sed "s/^/FACT $os /" && exit 0
+            done; sleep 45
+          done; exit 1
+      - name: App
+        run: |
+          set +e +o pipefail
+          cd /d/t
+          for n in 1 2 3; do
+            python -B packages/TelegramHost/build.py --engine D:/e --scratch D:/b > /d/app.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' /d/app.log | grep -aE "error: |fatal|Build complete|too long" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            sed 's/\x1b\[[0-9;]*m//g' /d/app.log | grep -aE -A12 "error: (Libtool|Ld) |lld-link|llvm-lib|LLVM ERROR|undefined symbol" | grep -v "SwiftCompile normal" | cut -c1-500 | head -40 | sed "s/^/FACT why /"
+            grep -aE "Assertion|While " /d/app.log | cut -c1-400 | sort -u | head -10 | sed "s/^/FACT crash /"; tail -12 /d/app.log | cut -c1-300 | sed "s/^/FACT tail /"
+          done
+          exit $r
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: log, path: 'D:/app.log' }
+      - name: Pack
+        run: |
+          set +e +o pipefail
+          p=$(cygpath -u "$(tail -1 /d/app.log | tr -d '\r')"); o=$(dirname "$p"); mkdir -p /d/app
+          (cd "$o"; tar cf - --exclude='*.pdb' --exclude='*.lib' --exclude='*.exp' --exclude='*.swiftmodule' --exclude='*.o' --exclude='*.obj' --exclude='*.a' .) | tar xf - -C /d/app
+          cp "$(dirname "$(which swiftCore.dll)")"/*.dll /d/app/; for f in msvcp140 vcruntime140 vcruntime140_1; do cp /c/Windows/System32/$f.dll /d/app/; done
+          du -sh /d/app | sed 's/^/FACT /'; ls /d/app | head -80 | tr '\n' ' ' | sed 's/^/FACT /'; [ -f /d/app/Telegram.exe ]
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: 'D:/app' }
