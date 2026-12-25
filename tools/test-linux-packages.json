@@ -29,6 +29,7 @@
   "engine": [
     "AuthUI",
     "BusinessUI",
+    "ChannelSettingsUI",
     "ChatExportUI",
     "ChatModeTypes",
     "DataUsageUI",
