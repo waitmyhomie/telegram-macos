@@ -130,7 +130,7 @@ def clean_environment(output, studio):
     kept = {name: studio[name] for name in ("APPDATA", "COMSPEC", "INCLUDE", "LIB", "LIBPATH", "LOCALAPPDATA", "PATHEXT", "PROCESSOR_ARCHITECTURE", "PROGRAMDATA", "SDKROOT", "SYSTEMDRIVE", "SYSTEMROOT", "USERPROFILE", "WINDIR") if name in studio}
     folder = (output / "build/temporary").as_posix()
     return kept | {
-        "PATH": f"{studio['PATH']};{unix}", "TEMP": folder, "TMP": folder, "TMPDIR": folder, "TZ": "UTC", "LC_ALL": "C.UTF-8", "SOURCE_DATE_EPOCH": "315532800",
+        "PATH": ";".join(part for part in studio['PATH'].split(";") if "llvm" not in part.lower()) + f";{unix}", "TEMP": folder, "TMP": folder, "TMPDIR": folder, "TZ": "UTC", "LC_ALL": "C.UTF-8", "SOURCE_DATE_EPOCH": "315532800",
         "GIT_CEILING_DIRECTORIES": str(output), "PERL": "perl", "PERL5LIB": unix_path(WINDOWS / "perl"), "CONFIGURE_INSIST": "1",
         "CALLS_OPUS": (output / "build/opus").as_posix(),
     }
