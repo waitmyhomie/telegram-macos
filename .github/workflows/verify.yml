@@ -1,0 +1,167 @@
+name: Verify packages
+on:
+  push:
+    branches: [editor-check]
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, package: AppWiring, args: "" }
+          - { os: ubuntu-24.04, package: AppWiring, args: "" }
+          - { os: windows-2025, package: ImageCanvasUI, args: "" }
+          - { os: ubuntu-24.04, package: ImageCanvasUI, args: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: Engine
+        run: |
+          engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          python -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: Build
+        run: |
+          set +e +o pipefail
+          [ "$RUNNER_OS" = Windows ] && F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          echo "F=$F" >> "$GITHUB_ENV"
+          for n in 1 2 3 4 5 6; do
+            swift build --build-tests --package-path packages/${{ matrix.package }} --scratch-path .build/p $F > build.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' build.log | grep -aE "error:|Build complete" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            grep -aE "Assertion|Stack dump|^[0-9]+\.	|While |Please submit|failed with a nonzero" build.log | cut -c1-600 | sort | uniq -c | head -60 | sed "s/^/FACT crash /"
+            grep -a -A12 "Touch " build.log | tail -30 | cut -c1-300 | sed "s/^/FACT touch /"
+          done
+          exit $r
+      - name: Test
+        run: |
+          set +e +o pipefail
+          P=packages/${{ matrix.package }}
+          for c in $(swift test list --skip-build --package-path $P --scratch-path .build/p $F 2>/dev/null | tr -d '\r' | grep -oE "^[A-Za-z]+\.[A-Za-z0-9]+" | sort -u); do
+            timeout 300 swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "$c/" > one.log 2>&1; r=$?
+            echo "FACT CLASS $c exit=$r $(grep -aoE "Executed [1-9][0-9]* tests?, with.*failures?|Test run with [1-9].*" one.log | sort -u | tr '\n' ';')"
+            [ $r = 0 ] || { grep -aE "error:|Fatal|crashed" one.log | cut -c1-420 | tail -25 | sed 's/^/FACT    /'; bad=1; }
+          done
+          exit ${bad:-0}
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q imagemagick ffmpeg libasound2-dev libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb clang-18 lld-18 lld llvm-18 cmake ninja-build meson nasm gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: More sources
+        run: |
+          git config submodule.submodules/tg_owt.url https://github.com/macosswift/tg_owt.git
+          git config submodule.submodules/tgcalls.url https://github.com/TelegramMessenger/tgcalls.git
+          git submodule update --init --depth 1 -- submodules/tg_owt submodules/tgcalls submodules/tlottie
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/td/td
+      - name: Engine
+        run: |
+          engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          python -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: App
+        run: |
+          set +e +o pipefail
+          export CC=clang-18 CXX=clang++-18
+          for n in 1 2 3; do
+            python3 -B packages/TelegramHost/build.py --engine "$TELEGRAM_ENGINE" > app.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' app.log | grep -aE "error|Error|Build complete|not found" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            tail -15 app.log | cut -c1-300 | sed "s/^/FACT tail /"
+          done
+          exit $r
+      - name: Look
+        run: |
+          set +e +o pipefail
+          mkdir -p shots empty; app=packages/TelegramHost/.build/debug/Telegram
+          magick -version >/dev/null 2>&1 && M=magick || M=convert
+          $M -size 1200x800 gradient:'#3b82f6-#f97316' -fill white -draw 'circle 600,400 600,250' photo.jpg
+          ffmpeg -v error -f lavfi -i testsrc2=size=960x540:rate=30:duration=6 -f lavfi -i sine=440:duration=6 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest film.mp4
+          look() { n=$1; k=$2; shift 2
+            EDITOR_PHOTO=$PWD/photo.jpg EDITOR_FILM=$PWD/film.mp4 EDITOR_OUT=$PWD/shots/$n.out timeout 120 xvfb-run -a $app --root $PWD/root-$n --sample $PWD/empty --day --size 1100x760 --open $k --wait 6 "$@" --shot shots/$n.png --tree shots/$n.json > $n.log 2>&1
+            echo "FACT $n exit=$?"; grep -vE "^$" $n.log | tail -12 | cut -c1-300 | sed "s/^/FACT    /"; ls -la shots/$n.* | sed 's/^/FACT    /'; }
+          look paint check.paint
+          look paint-drawn check.paint --mouse-down 400,300 --mouse-drag 600,400 --mouse-drag 750,320 --mouse-up 750,320 --wait 1
+          look paint-done check.paint --mouse-down 400,300 --mouse-drag 600,400 --mouse-drag 750,320 --mouse-up 750,320 --wait 1 --tap done --wait 5
+          look crop check.crop
+          look crop-done check.crop --tap done --wait 5
+          look film check.film
+          python3 - <<'P'
+          import json,glob
+          for f in sorted(glob.glob('shots/*.json')):
+              t=json.load(open(f)); print('FACT',f,len(t),sorted({str(e.get('id')) for e in t if e.get('id')})[:70])
+          P
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }

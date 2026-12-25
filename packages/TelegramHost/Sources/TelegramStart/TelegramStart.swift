@@ -1,4 +1,7 @@
+import AppAnalytics
 import AppWiring
+import ImageDecodeXPC
+import PreviewSenderUI
 import AuthUI
 import ChatListUI
 import Foundation
@@ -168,7 +171,32 @@ public final class TelegramStart {
     }
 
     public func open(_ id: String, state: [String: Value] = [:]) -> Bool {
+        if id.hasPrefix("check."), let context { return check(id, context) }
         guard LoomScreenRegistry.entry(id) != nil, let screen = LoomScreens.controller(id, environment: environment, account: context, state: state) else { return false }
         return LoomScreens.present(screen, presentation: .automatic, push: show, show: { LoomScreens.present($0, for: window) }) != nil
+    }
+
+    private func check(_ id: String, _ context: StartContext) -> Bool {
+        let values = ProcessInfo.processInfo.environment
+        let photo = URL(fileURLWithPath: values["EDITOR_PHOTO"] ?? ""), film = URL(fileURLWithPath: values["EDITOR_FILM"] ?? ""), out = URL(fileURLWithPath: values["EDITOR_OUT"] ?? "/dev/null")
+        let analytics = Analytics.shared.unresolvedContext()
+        func done(_ url: URL) { warn("RESULT \(url.path)"); try? FileManager.default.copyItem(at: url, to: out) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [self] in
+            switch id {
+            case "check.paint":
+                guard let image = isolatedEditorImage(contentsOf: photo) else { return warn("NO IMAGE") }
+                let request = PreviewSenderPaintRequest(context: context, url: photo, existingData: nil, image: image, analyticsContext: analytics, onCancelled: { [self] in warn("CANCELLED") },
+                    beginExport: { true }, setDisposable: { _ in }, startRendering: { _ in }, updatePreview: { _ in }, finishRendering: { [self] in warn("FINISHED \($0)") },
+                    applyResult: { url, _ in done(url); return true }, retryEditing: { true })
+                guard let editor = PreviewSenderImageEditorHooks.shared.paint(request) else { return warn("NO EDITOR") }
+                LoomScreens.present(editor, for: window, style: .alert)
+            case "check.crop":
+                subscriptions.add(editImageBeforeSending(context: context, url: photo, defaultData: nil, analyticsContext: analytics, cancelled: {}, dismissed: { [self] in warn("DISMISSED") }).start(next: { done($0.0) }))
+            default:
+                guard let editor = PreviewSenderImageEditorHooks.shared.editVideo(context, film, nil, analytics, {}, { url, _ in done(url) }) else { return warn("NO EDITOR") }
+                LoomScreens.present(editor, for: window, style: .alert)
+            }
+        }
+        return true
     }
 }
