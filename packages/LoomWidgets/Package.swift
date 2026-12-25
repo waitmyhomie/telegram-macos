@@ -37,7 +37,7 @@ let package = Package(
                 .product(name: "PlatformMac", package: "PlatformMac"),
                 .product(name: "Loom2D", package: "Loom"),
                 .product(name: "Loom3D", package: "Loom"),
-                .product(name: "LoomAssetServer", package: "Loom"),
+                .product(name: "LoomAssetCore", package: "Loom"),
                 .product(name: "LoomAssetWire", package: "Loom"),
                 .product(name: "LoomCore", package: "Loom"),
                 .product(name: "LoomUI", package: "Loom"),
@@ -55,6 +55,7 @@ let portableOnly = Context.environment["LOOM_PORTABLE"] == "1"
 #else
 let portableOnly = true
 #endif
+let hasEngine = Context.environment["TELEGRAM_ENGINE"]?.isEmpty == false
 
 if portableOnly {
     package.dependencies.removeAll { $0.name == "PlatformMac" }
@@ -63,6 +64,7 @@ if portableOnly {
         name: "LoomWidgetsTests",
         dependencies: [
             "LoomWidgets",
+            .product(name: "LoomAssetCore", package: "Loom"),
             .product(name: "LoomAssetWire", package: "Loom"),
             .product(name: "LoomCore", package: "Loom"),
             .product(name: "LoomCompiler", package: "Loom"),
@@ -71,5 +73,9 @@ if portableOnly {
             .product(name: "LoomCompilerServer", package: "LoomCompilerXPC"),
             .product(name: "PlatformServices", package: "PlatformServices"),
         ],
-        exclude: ["WidgetInputCaptureTests.swift"]))
+        exclude: ["WidgetInputCaptureTests.swift"] + (hasEngine ? [] : ["WidgetInputRouteTests.swift"])))
+    if hasEngine {
+        package.dependencies.append(.package(name: "SharedCore", path: "../SharedCore"))
+        package.targets.last?.dependencies += [.product(name: "LoomSignalBridge", package: "SharedCore"), .product(name: "LoomNavigation", package: "Loom")]
+    }
 }
