@@ -23,12 +23,12 @@ let package = Package(
         ] + deps.map { .product(name: $0.0, package: $0.0, condition: nil) }),
         .testTarget(name: "AppWiringTests", dependencies: [
             "AppWiring",
-            .product(name: "FeatureNavigation", package: "FeatureNavigation"),
+            .product(name: "ChatHistoryModel", package: "ChatHistoryModel"), .product(name: "FeatureNavigation", package: "FeatureNavigation"),
             .product(name: "GroupCallScreenUI", package: "GroupCallScreenUI"),
-            .product(name: "InputDataUI", package: "InputDataUI"),
+            .product(name: "ImageCanvasUI", package: "ImageCanvasUI"), .product(name: "InputDataUI", package: "InputDataUI"),
             .product(name: "LoomCore", package: "Loom"),
             .product(name: "LoomUI", package: "Loom"),
-            .product(name: "PollResultsUI", package: "PollResultsUI"),
+            .product(name: "PollResultsUI", package: "PollResultsUI"), .product(name: "PreviewSenderUI", package: "PreviewSenderUI"),
             .product(name: "SharedCore", package: "SharedCore"),
         ]),
     ]

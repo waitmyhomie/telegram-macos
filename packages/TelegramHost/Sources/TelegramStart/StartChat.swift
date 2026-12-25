@@ -22,7 +22,9 @@ enum StartChat {
         ChatInputUIHooks.install(ChatInputUIHooks(bindEntertainment: { _ in }, wallet: ChatInputWalletHooks(), highlightRichTextSyntax: { $3(nil) },
                                                   isEntertainmentSidebarAvailable: { _ in false }, updateEntertainmentSidebar: { _ in }))
         SceneEffectsHooks.install(.placeholder)
-        ChatNavigationHooks.install(ChatNavigationHooks())
+        var navigation = ChatNavigationHooks()
+        navigation.editImage = editImageBeforeSending
+        ChatNavigationHooks.install(navigation)
         ChatHistoryModelHooks.installChat()
         MediaRecorderHooks.installChat()
         ChatHistoryUIHooks.install(history())

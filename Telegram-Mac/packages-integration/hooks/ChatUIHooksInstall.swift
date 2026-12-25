@@ -17,7 +17,6 @@ import ChatHistoryModel
 import ChatListUI
 import WebAppUI
 import WidgetSandbox
-import ImageCanvasUI
 import InputDataUI
 import LoomCore
 import PeerInfoUI
@@ -339,56 +338,6 @@ private func browserTabData(_ tab: ChatBrowserTab) -> BrowserTabData.Data {
     }
 }
 
-private func editImage(
-    context: any AccountContextProtocol,
-    url: URL,
-    defaultData: OpaqueEditedImageData?,
-    analyticsContext: AnalyticsContext,
-    cancelled: @escaping () -> Void,
-    dismissed: @escaping () -> Void
-) -> Signal<(URL, OpaqueEditedImageData?), NoError> {
-    let context = context as! AccountContext
-    let decoded = Signal<CGImage?, NoError> { subscriber in
-        subscriber.putNext(isolatedCGImage(contentsOf: url))
-        subscriber.putCompletion()
-        return EmptyDisposable
-    } |> runOn(Queue(queue: ImageDecodeClient.synchronousQueue)) |> deliverOnMainQueue
-    return decoded |> mapToSignal { image -> Signal<(URL, OpaqueEditedImageData?), NoError> in
-        guard let image else {
-            dismissed()
-            return .complete()
-        }
-        return Signal { subscriber in
-            let active = Atomic(value: true)
-            let presentation = analyticsContext.beginPresentation()
-            let edits = Atomic<(any Equatable)?>(value: nil)
-            let opened = LoomScreens.open("avatar.editimage", context: context, native: ["url": url, "image": image,
-                "data": defaultData?.unwrap(as: EditedImageData.self) as Any, "analyticsContext": analyticsContext, "edits": edits], style: .alert, onClose: {
-                dismissed()
-                if active.swap(false) { subscriber.putCompletion() }
-            }) { result in
-                if result == "cancelled" { cancelled() }
-                guard let resultUrl = result.fileURL, active.swap(false) else { return }
-                subscriber.putNext((resultUrl, edits.swap(nil).map { OpaqueEditedImageData($0) }))
-                subscriber.putCompletion()
-            }
-            guard let controller = opened as? LoomScreenModal else {
-                presentation.end()
-                dismissed()
-                subscriber.putCompletion()
-                return EmptyDisposable
-            }
-            let onDeinit = controller.onDeinit
-            controller.onDeinit = {
-                onDeinit?()
-                dismissed()
-                presentation.end()
-            }
-            return ActionDisposable { _ = active.swap(false) }
-        }
-    }
-}
-
 private func makeChatNavigationHooks() -> ChatNavigationHooks {
     var hooks = ChatNavigationHooks()
     hooks.showGiftTransaction = { LoomScreens.present("stars.transaction", context: $0, state: ["fromPeerId": .string(String($0.peerId.toInt64()))], native: ["peer": $1 as Any, "transaction": $2, "purpose": starTransactionPurpose($3), "reference": $4 as Any], window: $0.window) }
@@ -471,7 +420,7 @@ private func makeChatNavigationHooks() -> ChatNavigationHooks {
     hooks.installAttachMenuBot = { installAttachMenuBot(context: $0, peer: $1, analyticsContext: $2, completion: $3) }
     hooks.openJoinChatBotWebView = { openJoinChatBotWebView(context: $0, botId: $1, url: $2, queryId: $3, joinedPeerId: $4, analyticsContext: $5) }
     hooks.setPeerPhoto = setPeerPhotoFromPanel
-    hooks.editImage = editImage
+    hooks.editImage = editImageBeforeSending
     return hooks
 }
 
