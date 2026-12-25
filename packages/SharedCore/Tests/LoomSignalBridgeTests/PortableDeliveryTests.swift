@@ -14,6 +14,7 @@ final class PortableDeliveryTests: XCTestCase {
     private final class TextInput: LoomDocumentTextInput {
         var keys: [UInt16] = [], commands: [String] = []
         var string = ""
+        var accessibility: LoomEditorAccessibility { .init(label: nil, placeholder: nil, value: "", selection: selection, selectedText: "", lines: []) }
         var selection = NSRange(location: 0, length: 0)
         var markedRange = NSRange(location: NSNotFound, length: 0)
         func insert(_ text: String, replacing range: NSRange) {}
