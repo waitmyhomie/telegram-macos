@@ -1,0 +1,52 @@
+name: The call library on Windows
+on:
+  push:
+    branches: [windows-calls-look]
+permissions:
+  contents: read
+env:
+  GIT_CONFIG_COUNT: 3
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: true
+  GIT_CONFIG_KEY_1: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_1: "git@github.com:"
+  GIT_CONFIG_KEY_2: core.symlinks
+  GIT_CONFIG_VALUE_2: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  calls:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Sources
+        run: |
+          git clone -q --depth 1 -b "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" /d/t && cd /d/t
+          git config submodule.submodules/tg_owt.url https://github.com/macosswift/tg_owt.git
+          git submodule update --init --depth 1 -- submodules/tg_owt submodules/tgcalls
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/td/td
+          choco install -y --no-progress nasm make > /dev/null; python -m pip install -q meson ninja
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          for f in $(type -ap ccache sccache | sort -u); do echo "FACT aside $f"; mv "$f" "$f.aside" || mv "$f.exe" "$f.exe.aside"; done; command -v ccache || echo "FACT no ccache"
+          for d in "/c/Program Files/LLVM" "/c/Program Files/Microsoft Visual Studio"/*/*/VC/Tools/Llvm; do [ -d "$d" ] && mv "$d" "$d-aside" && echo "FACT aside $d"; done; type -ap clang clang-cl lld-link llvm-ar | sed 's/^/FACT uses /'
+      - name: Calls
+        run: |
+          set +e +o pipefail
+          cd /d/t && python -B core-xprojects/calls/calls_windows.py D:/calls --jobs 4 > /d/calls.log 2>&1; r=$?
+          tail -30 /d/calls.log | cut -c1-300 | sed 's/^/FACT calls /'
+          if [ $r != 0 ]; then for l in $(grep -aoE "D:.calls.x64.build.[a-z0-9_-]+\.log" /d/calls.log | tr '\\' '/' | sort -u); do grep -naiE "error|fatal" "$l" | cut -c1-400 | head -25 | sed 's/^/FACT log /'; done; fi
+          exit $r
+      - uses: actions/upload-artifact@v4
+        with: { name: 'calls-${{ matrix.os }}', path: 'D:/calls/x64/lib' }
