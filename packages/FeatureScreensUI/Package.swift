@@ -24,8 +24,8 @@ let macCrashSignalMarker: [Target] = [
 let package: Package
 if !portableOnly || !engine.isEmpty {
 let deps = [
-    "AppAnalytics", "ApiCredentials", "HiddenChats", "ChatHistoryModel", "ChatModeTypes", "FeatureNavigation", "TelegramMedia", "HostedRows",
-    "InlineStickerLayer", "InputDataUI", "InputView", "LocalAnimations", "LoomTelegram", "LoomTelegramAPI", "MediaRecorder", "SharedCore", "TelegramContext",
+    "AppAnalytics", "ApiCredentials", "HiddenChats", "ChatCore", "ChatHistoryModel", "ChatInputPanel", "ChatMessageContent", "ChatModeTypes", "FeatureNavigation", "TelegramMedia", "HostedRows",
+    "InlineStickerLayer", "InputDataUI", "InputView", "InstantPageRendering", "LocalAnimations", "LoomTelegram", "LoomTelegramAPI", "MediaRecorder", "SharedCore", "TelegramContext",
     "TelegramMediaImages", "TelegramTheme", "TelegramUtils", "OnDeviceSpeech", "PlatformServices",
 ]
 let testDeps = [
