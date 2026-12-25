@@ -50,17 +50,16 @@ S = lambda dy, x=700, n=3: ['--scroll', f'{x},400,0,{dy}', *W(n)]
 chat = lambda name, steps, p=friend: (name, 'chat.screen', steps, p)
 K = lambda k, n=3: ['--key', k, *W(n)]
 M = lambda x, y, n=3: ['--menu', f'{x},{y}', *W(n)]
+P_ = lambda x, y, n=4: ['--hover', f'{x},{y}', *W(1), '--mouse-down', f'{x},{y}', *W(1), '--mouse-up', f'{x},{y}', *W(n)]
+T = lambda t, n=2: ['--type', t, *W(n)]
+clipmenu = C(332, 768)
 jobs = [
-    chat('chat-menu', C(1064, 32)), chat('chat-search', C(1024, 32) + ['--type', 'report', *W(3)]), chat('call-start', C(984, 32, 7)),
-    chat('music-2s', C(851, 461, 2)), chat('music-later', C(851, 461, 6)), chat('gif-open', C(920, 186, 6)), chat('message-menu', M(1000, 722, 4)), chat('photo-message-menu', M(900, 250, 4)),
-    chat('chat-up1', S(500)), chat('chat-up2', S(1500)), chat('chat-up3', S(5000)),
-    chat('film-3s', C(871, 180, 3), own), chat('film-8s', C(871, 180, 8), own), chat('saved-up', S(2000), own),
-    chat('group', [], group), chat('group-up', S(700), group), chat('group-top', S(5000), group), chat('attach-group', C(332, 768), group), chat('group-menu', C(1064, 32), group),
-    chat('attach-location', C(332, 768) + C(395, 733, 6)), chat('attach-article', C(332, 768) + C(395, 761, 6)), chat('send-hold-menu', C(650, 768, 1) + ['--type', 'Later', *W(2)] + M(1070, 768)),
-    chat('profile-friend', C(420, 32, 5)), chat('profile-group', C(420, 32, 5), group), chat('profile-channel', C(420, 32, 5), channel), chat('profile-friend-down', C(420, 32, 5) + S(-600)), chat('profile-avatar', C(332, 32, 6)),
-    ('wallpapers', 'settings.appearance', C(690, 567, 6), None), ('add-account-menu', 'settings.root', M(138 * 2 - 32, 758, 4), None),
-    ('log-out', 'settings.logout', C(550, 601, 8), None), ('lockdown-on', 'settings.lockdown', C(985, 90, 5), None), ('stickers-slow', 'settings.root', C(690, 690, 12), None), ('appearance-slow', 'settings.appearance', W(10), None),
-    ('calls-tab', 'settings.root', C(117, 758, 8), None), ('compose', 'settings.root', C(271, 24, 4), None),
+    chat('head-menu-mouse', P_(1064, 32)), chat('head-search-mouse', P_(1024, 32)), chat('head-name-mouse', P_(420, 32, 6)), chat('head-menu-tap', ['--tap', 'cluster|menu', *W(4)]),
+    chat('head-menu-top', S(5000) + C(1064, 32, 4)), chat('head-name-group-mouse', P_(420, 32, 6), group), chat('music-mouse', P_(851, 461, 1)),
+    chat('poll', clipmenu + C(381, 676, 6), group), chat('poll-typed', clipmenu + C(381, 676, 6) + T('Which day?') + K('tab', 1) + T('Friday') + K('tab', 1) + T('Sunday', 3), group),
+    chat('schedule-text', C(650, 768, 1) + T('Later') + M(1070, 768) + C(876, 655, 6)), chat('silent-text', C(650, 768, 1) + T('Quietly') + M(1070, 768) + C(876, 627, 6)),
+    chat('article-send', clipmenu + C(395, 761, 6) + T('An article from Windows') + C(795, 245, 8)),
+    chat('drop-hover', ['--hover', '700,400', *W(1), '--drop', f'700,400,{here}/media/photo.jpg', *W(12)]),
 ]
 os.makedirs('shots', exist_ok=True)
 def clip(*files):
@@ -70,9 +69,11 @@ def clip(*files):
 
 paste = ['--key', 'ctrl-v', '--wait', '5']
 L = W(10)
-for name, files, more in (('photo-hover', ['photo.jpg'], [*L, '--hover', '550,392', *W(3)]), ('photo-click', ['photo.jpg'], L + C(550, 392, 9)), ('photo-actions', ['photo.jpg'], [*L, '--tap', 'actionsButton', *W(4)]),
-                          ('photo-menu', ['photo.jpg'], L + M(550, 392, 4)), ('send-menu', ['photo.jpg'], L + M(677, 533, 4)),
-                          ('film-click', ['video.mp4'], L + C(550, 392, 9)), ('audio-send', ['audio.m4a'], [*L, *K('return', 12)]), ('sticker-send', ['sticker.tgs'], [*L, *K('return', 12)]), ('photo-caption', ['photo.jpg'], [*L, '--type', 'With a caption', *W(2), *K('return', 10)])):
+H = lambda y: [*L, '--hover', f'550,{y - 60}', *W(2)]
+for name, files, more in (('crop', ['photo.jpg'], H(479) + C(635, 479, 8)), ('draw', ['photo.jpg'], H(479) + C(662, 479, 8)), ('delete', ['photo.jpg'], H(479) + C(690, 479, 5)),
+                          ('draw-line', ['photo.jpg'], H(479) + C(662, 479, 8) + ['--mouse-down', '450,350', '--mouse-drag', '520,400', '--mouse-drag', '600,380', '--mouse-up', '600,380', *W(4)]),
+                          ('film-edit', ['video.mp4'], H(463) + C(663, 463, 10)),
+                          ('schedule-photo', ['photo.jpg'], L + M(677, 533, 4) + C(770, 486, 6)), ('silent-photo', ['photo.jpg'], L + M(677, 533, 4) + C(775, 458, 10))):
     try:
         clip(*files)
         look(name, 'chat.screen', *paste, *more, peer=friend)
@@ -81,5 +82,4 @@ for name, files, more in (('photo-hover', ['photo.jpg'], [*L, '--hover', '550,39
 with ThreadPoolExecutor(2) as pool:
     for done in [pool.submit(look, name, screen, *steps, peer=peer) for name, screen, steps, peer in jobs]:
         done.result()
-look('emoji-panel', 'chat.screen', *C(1017, 768), peer=friend)
-look('emoji-stickers', 'chat.screen', *C(921, 763), peer=friend)
+look('save-as', 'chat.screen', *M(900, 250, 4), *C(1005 - 24, 330, 8), peer=friend)
