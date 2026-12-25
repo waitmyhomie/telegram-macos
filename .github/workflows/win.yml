@@ -57,7 +57,7 @@ jobs:
           set +e +o pipefail
           cd /d/t
           for n in 1 2; do
-            python -B packages/TelegramHost/build.py --engine D:/e > /d/app.log 2>&1
+            python -B packages/TelegramHost/build.py --engine D:/e --scratch D:/b > /d/app.log 2>&1
             sed 's/\x1b\[[0-9;]*m//g' /d/app.log | grep -aE "error: |fatal|Build complete|too long|call_engine" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT c$n /" | head -30
             grep -aq "call_engine.lib" /d/app.log && break
           done; tail -8 /d/app.log | cut -c1-300 | sed "s/^/FACT ctail /"
@@ -76,12 +76,16 @@ jobs:
           set +e +o pipefail
           cd /d/t
           for n in 1 2 3; do
-            python -B packages/TelegramHost/build.py --engine D:/e > /d/app.log 2>&1; r=$?
+            python -B packages/TelegramHost/build.py --engine D:/e --scratch D:/b > /d/app.log 2>&1; r=$?
             sed 's/\x1b\[[0-9;]*m//g' /d/app.log | grep -aE "error: |fatal|Build complete|too long" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
             [ $r = 0 ] && break
+            sed 's/\x1b\[[0-9;]*m//g' /d/app.log | grep -aE -A12 "error: (Libtool|Ld) |lld-link|llvm-lib|LLVM ERROR|undefined symbol" | grep -v "SwiftCompile normal" | cut -c1-500 | head -40 | sed "s/^/FACT why /"
             grep -aE "Assertion|While " /d/app.log | cut -c1-400 | sort -u | head -10 | sed "s/^/FACT crash /"; tail -12 /d/app.log | cut -c1-300 | sed "s/^/FACT tail /"
           done
           exit $r
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: log, path: 'D:/app.log' }
       - name: Pack
         run: |
           set +e +o pipefail
