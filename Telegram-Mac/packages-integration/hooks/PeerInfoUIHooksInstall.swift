@@ -19,12 +19,10 @@ import GalleryUI
 import GroupCallScreenUI
 import HostedRows
 import HTMLBubbles
-import ImageCanvasUI
 import InputDataUI
 import LockdownMode
 import PeerInfoUI
 import PeerMediaUI
-import PreviewSenderUI
 import PeerModerationUI
 import StarsUI
 import StoriesUI
@@ -265,71 +263,6 @@ private func installPeerInfoChannelAppActions() {
     }
 }
 
-private func makePreviewPaintEditor(_ request: PreviewSenderPaintRequest) -> LoomScreenModal? {
-    let data = request.existingData?.unwrap(as: EditedImageData.self) ?? EditedImageData(originalUrl: request.url)
-    let options = EditImageCanvasOptions(
-        onCancelled: request.onCancelled,
-        exportImage: { updatedPaintings, updatedEntities, isCurrent, completion in
-            guard request.beginExport() else {
-                completion(false)
-                return EmptyDisposable
-            }
-            var editedData = data
-            editedData.paintings = updatedPaintings
-            editedData.entities = updatedEntities
-            var applied = false
-            var finished = false
-            let new = EditedImageData.generateNewUrl(data: editedData, selectedRect: CGRect(origin: .zero, size: request.image.size), selectedImageSize: request.image.size, allowsAnimation: true) |> deliverOnMainQueue |> afterDisposed {
-                Queue.mainQueue().justDispatch {
-                    finished = true
-                    request.updatePreview(nil)
-                    request.finishRendering(applied)
-                }
-            }
-            let subscription = DisposableSet()
-            request.setDisposable(subscription)
-            request.startRendering {
-                if request.retryEditing() { completion(false) }
-            }
-            if editedData.hasAnimatedStickers {
-                let preview: Signal<CGImage, NoError> = Signal { subscriber in
-                    subscriber.putNext(editedData.makeImage(request.image, interface: false))
-                    subscriber.putCompletion()
-                    return EmptyDisposable
-                } |> runOn(resourcesQueue) |> deliverOnMainQueue
-                subscription.add(preview.start(next: { preview in
-                    guard !finished else { return }
-                    request.updatePreview(preview)
-                }))
-            }
-            subscription.add(request.analyticsContext.preservingPresentation(new).start(next: { result in
-                guard case let .success(new) = result, isCurrent() else {
-                    if request.retryEditing() { completion(false) }
-                    return
-                }
-                let wrapped = editedData.hasntData ? nil : OpaqueEditedImageData(editedData)
-                guard request.applyResult(new, wrapped) else { return }
-                applied = true
-                completion(true)
-            }))
-            return subscription
-        },
-        alone: true,
-        analyticsContext: request.analyticsContext
-    )
-    return makeImageCanvas(request.image, context: request.context, actions: data.paintings, entities: data.entities, options: options) { _, _ in } as? LoomScreenModal
-}
-
-private func installPreviewSenderEditorAppActions() {
-    var previewImageEditorHooks = PreviewSenderImageEditorHooks()
-    previewImageEditorHooks.originalUrl = { $0.unwrap(as: EditedImageData.self)?.originalUrl }
-    previewImageEditorHooks.paint = makePreviewPaintEditor
-    previewImageEditorHooks.editVideo = { context, url, edited, analytics, cancelled, completion in
-        makeVideoEditor(context: context, url: url, edited: edited as? EditedVideoData, analytics: analytics, onCancelled: cancelled, completion: completion)
-    }
-    PreviewSenderImageEditorHooks.install(previewImageEditorHooks)
-}
-
 func installPeerInfoUIHooks() {
     var hooks = PeerInfoUIHooks(
         showProfileMusicPlayerList: showPeerInfoProfileMusicPlayerList,
@@ -420,7 +353,6 @@ func installPeerInfoUIHooks() {
     PeerInfoUIHooks.install(hooks)
     installPeerInfoChannelAppActions()
     installPreviewSenderChatHooks()
-    installPreviewSenderEditorAppActions()
 }
 
 private final class MetalProfileGiftDropLayer: MetalEngineSubjectLayer, MetalEngineSubject, ProfileGiftDropSurface {

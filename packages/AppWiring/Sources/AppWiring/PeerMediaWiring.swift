@@ -10,6 +10,7 @@ import PeerMediaUI
 import PollResultsUI
 import Postbox
 import PremiumUI
+import PreviewSenderUI
 import StarsUI
 import SwiftSignalKit
 import TelegramContext
@@ -26,6 +27,7 @@ public enum AppHooks {
         PeerPickerHooks.install(peerPickerHooks())
         PollResultsHooks.install(pollResultsHooks())
         VideoRecorderPresentationHooks.shared = videoRecorderPresentationHooks()
+        PreviewSenderImageEditorHooks.install(previewSenderEditorHooks())
         var stars = StarsHooks()
         stars.premiumValueIsBusiness = { $0.isBusiness }
         StarsHooks.install(stars)
