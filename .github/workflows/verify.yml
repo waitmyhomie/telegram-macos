@@ -1,0 +1,82 @@
+name: Verify packages
+on:
+  push:
+    branches: [webapp-windows-check]
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, package: WebAppUI, args: "" }
+          - { os: ubuntu-24.04, package: WebAppUI, args: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: Engine
+        run: |
+          engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          python -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: Build
+        run: |
+          set +e +o pipefail
+          [ "$RUNNER_OS" = Windows ] && F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          echo "F=$F" >> "$GITHUB_ENV"
+          for n in 1 2 3 4 5 6; do
+            swift build --build-tests --package-path packages/${{ matrix.package }} --scratch-path .build/p $F > build.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' build.log | grep -aE "error:|Build complete" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            grep -aE "Assertion|Stack dump|^[0-9]+\.	|While |Please submit|failed with a nonzero" build.log | cut -c1-600 | sort | uniq -c | head -60 | sed "s/^/FACT crash /"
+            grep -a -A12 "Touch " build.log | tail -30 | cut -c1-300 | sed "s/^/FACT touch /"
+          done
+          exit $r
+      - name: Test
+        run: |
+          set +e +o pipefail
+          P=packages/${{ matrix.package }}
+          for c in $(swift test list --skip-build --package-path $P --scratch-path .build/p $F 2>/dev/null | tr -d '\r' | grep -oE "^[A-Za-z]+\.[A-Za-z0-9]+" | sort -u); do
+            timeout 300 swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "$c/" > one.log 2>&1; r=$?
+            echo "FACT CLASS $c exit=$r $(grep -aoE "Executed [1-9][0-9]* tests?, with.*failures?|Test run with [1-9].*" one.log | sort -u | tr '\n' ';')"
+            [ $r = 0 ] || { grep -aE "error:|Fatal|crashed" one.log | cut -c1-420 | tail -25 | sed 's/^/FACT    /'; bad=1; }
+          done
+          exit ${bad:-0}
