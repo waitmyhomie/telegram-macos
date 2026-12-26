@@ -1,0 +1,55 @@
+name: Verify packages
+on:
+  push:
+    branches: [story3882-reg-base]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: verify-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, package: TelegramHost, args: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb xauth imagemagick xdotool libasound2-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang-18 lld-18 lld llvm-18 cmake ninja-build meson gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
+      - run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          git -C packages/Loom apply "$PWD/check/reg.patch"
+          cd packages/Loom/Devkit/gpui
+          cargo rustc --locked --release --lib --crate-type cdylib --features capture
+          cd ../desktop
+          set -o pipefail
+          swift test --filter DesktopStageTests.testAHostedLayerLiesWhereThePageNamesIt 2>&1 | tee log | tail -40
+          grep -E 'Executed [1-9][0-9]* tests?, with 0 failures' log
