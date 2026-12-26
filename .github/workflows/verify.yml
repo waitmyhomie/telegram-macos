@@ -35,7 +35,7 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-            sudo apt-get update -q; sudo apt-get install -y -q libasound2-dev nasm libopus-dev
+            sudo apt-get update -q; sudo apt-get install -y -q libasound2-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang-18 lld-18 lld llvm-18 cmake ninja-build meson gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libopus-dev
             grep -m1 "model name" /proc/cpuinfo | sed 's/^/FACT /'; free -g | sed -n 2p | sed 's/^/FACT /'
             sudo mkdir -p /d && sudo chown "$USER" /d
           else
