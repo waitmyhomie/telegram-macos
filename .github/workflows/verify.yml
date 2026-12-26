@@ -1,0 +1,53 @@
+name: Look at Instant View on Linux
+on:
+  push:
+    branches: [instant-view-linux-look]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: linux-app, run-id: 51952389760, github-token: '${{ github.token }}' }
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - run: |
+          set +e +o pipefail
+          sudo apt-get update -q >/dev/null
+          sudo apt-get install -y -q xvfb xauth xdotool openbox imagemagick strace libxkbcommon-x11-0 libxcb-xfixes0 libxcb-randr0 libasound2t64 libpulse0 libpipewire-0.3-0 >/dev/null
+          mkdir app shots fixtures; tar xf iv.tar.gz -C app; cp photo.jpg fixtures/
+          git clone -q --depth 1 --filter=blob:none --sparse -b instant-view-linux-fixed "https://github.com/$GITHUB_REPOSITORY" src
+          DIRS=$(find app -xtype l -exec readlink {} \; | grep "^$PWD/" | sed "s|^$PWD/||; s|/[^/]*$||" | sort -u); echo "FACT dangling before $(find app -xtype l | wc -l)"
+          git -C src sparse-checkout set $DIRS; for d in $DIRS; do mkdir -p "$(dirname $d)"; [ -e $d ] || cp -r src/$d $d; done; echo "FACT dangling now $(find app -xtype l | wc -l)"
+          export LD_LIBRARY_PATH="$PWD/app:$PWD/app/lib:$(dirname "$(which swift)")/../lib/swift/linux:$LD_LIBRARY_PATH"
+          for s in app/*Service; do echo "FACT $(basename $s) missing: $(ldd $s | grep 'not found' | tr '\n' ' ')"; done
+          cat >run.sh <<'SH'
+          openbox & sleep 2
+          shot() { sleep $2; import -window root shots/$1.png; }
+          procs() { ps -eo pid,ppid,stat,args | grep -E 'Service|app/Telegram' | grep -v grep | cut -c1-150 | sed "s/^/FACT $1 /"; }
+          $TRACE app/Telegram --root "$PWD/root" --sample "$PWD/fixtures" --day --size 1100x760 --open chat.screen --peer 7770002 >shots/app.log 2>&1 &
+          for i in $(seq 60); do xdotool search --onlyvisible --name Telegram >/dev/null 2>&1 && break; sleep 1; done
+          sleep 40; shot chat 1; procs chat
+          for t in 1 2 3; do
+            xdotool mousemove --sync 620 727 sleep 1 mousedown 1 sleep .2 mouseup 1; sleep 6
+            xdotool search --onlyvisible --name 'Field Notes' >/dev/null 2>&1 && echo "FACT opened on click $t" && break
+          done
+          shot open 1; procs open; shot later 15
+          xdotool mousemove 500 128; shot hover 2; procs later
+          pkill -f app/Telegram; sleep 1
+          SH
+          TRACE= xvfb-run -a -s '-screen 0 1360x900x24' bash run.sh
+          mkdir -p out; mv shots out/plain
+          cut -c1-250 out/plain/app.log | head -30 | sed 's/^/FACT log /'
+          sudo dmesg | grep -iE 'apparmor|seccomp|audit' | tail -12 | cut -c1-250 | sed 's/^/FACT kernel /'
+          true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: out }
