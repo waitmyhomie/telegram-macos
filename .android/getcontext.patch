@@ -1,0 +1,16 @@
+diff --git a/packages/FeatureScreensUI/Sources/CrashSignalMarker/CrashReportLinux.c b/packages/FeatureScreensUI/Sources/CrashSignalMarker/CrashReportLinux.c
+index 3162594549..389bf928e2 100644
+--- a/packages/FeatureScreensUI/Sources/CrashSignalMarker/CrashReportLinux.c
++++ b/packages/FeatureScreensUI/Sources/CrashSignalMarker/CrashReportLinux.c
+@@ -313,7 +313,11 @@ static void bindFunctions(void) {
+     ucontext_t here;
+     struct sigaction action;
+     char name[16];
++#if defined(__ANDROID__)
++    memset(&here, 0, sizeof(here));
++#else
+     getcontext(&here);
++#endif
+     readCrashRegisters(&request.context, &here.uc_mcontext);
+     collectImages();
+     addCurrentTime();
