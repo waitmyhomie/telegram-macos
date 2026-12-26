@@ -18,7 +18,7 @@ defaults:
     shell: bash
 jobs:
   app:
-    runs-on: windows-2025
+    runs-on: windows-2022
     timeout-minutes: 350
     steps:
       - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
