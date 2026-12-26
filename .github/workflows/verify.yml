@@ -1,0 +1,60 @@
+name: Screen edit on Windows x64
+on:
+  push:
+    branches: [screen-edit-win]
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: 3
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: true
+  GIT_CONFIG_KEY_1: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_1: "git@github.com:"
+  GIT_CONFIG_KEY_2: core.symlinks
+  GIT_CONFIG_VALUE_2: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  app:
+    runs-on: windows-2025
+    timeout-minutes: 350
+    steps:
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Sources
+        run: |
+          git clone -q --depth 1 -b "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" /d/t && cd /d/t
+          git config submodule.submodules/tg_owt.url https://github.com/macosswift/tg_owt.git
+          git submodule update --init --depth 1 -- packages/Loom submodules/tg_owt submodules/tgcalls submodules/tlottie submodules/tinyasr third-party/widget-sandbox third-party/twidget submodules/libprisma
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine third-party/td/td
+          P=https://raw.githubusercontent.com/lexeler/telegram-macos/2bb2d1e87e4991106aff6a5d4efeceea6515339c/patches
+          for f in nova-linux windows; do curl --retry 5 --retry-all-errors -fsSL "$P/widget-sandbox-$f.patch" -o "/d/$f.patch"; git -C third-party/widget-sandbox apply --ignore-whitespace "/d/$f.patch" && echo "FACT patched $f"; done
+          choco install -y --no-progress nasm make > /dev/null; python -m pip install -q meson ninja
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          git log -1 --format='FACT built from %H'
+      - name: Engine
+        run: |
+          cd /d/t
+          if ! command -v swift; then
+            S="$(cygpath "$LOCALAPPDATA")/Programs/Swift"
+            for d in "$S"/Toolchains/*/usr/bin "$S"/Runtimes/*/usr/bin; do ls -d "$d"; export PATH="$d:$PATH"; cygpath -w "$d" >> "$GITHUB_PATH"; done
+          fi
+          swift --version
+          python -B tools/engine/stage.py D:/e
+          test -f /d/e/Package.swift
+          rm -rf /d/e/cache/lean-*
+          for f in $(type -ap ccache sccache | sort -u); do mv "$f" "$f.aside" || mv "$f.exe" "$f.exe.aside"; done
+      - name: Measure Debug
+        run: |
+          cd /d/t
+          python -Bu .github/screen.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: screen-traces, path: D:/logs}
