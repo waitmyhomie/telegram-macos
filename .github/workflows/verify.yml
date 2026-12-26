@@ -1,0 +1,27 @@
+name: Look at Instant View on Windows
+on:
+  push:
+    branches: [instant-view-win-look]
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  look:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: 'D:/app', run-id: 51944005961, github-token: '${{ github.token }}' }
+      - run: |
+          set +e +o pipefail
+          python -m pip install -q pillow
+          mkdir -p fixtures && cp iv-photo.jpg fixtures/photo.jpg
+          PYTHONUTF8=1 python look-iv.py D:/app/Telegram.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
