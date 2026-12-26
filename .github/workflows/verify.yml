@@ -35,7 +35,10 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then
             sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
             sudo apt-get update -q; sudo apt-get install -y -q libasound2-dev nasm libopus-dev
-            echo "C_INCLUDE_PATH=/usr/include/opus" >> "$GITHUB_ENV"
+            sudo mkdir -p /d/calls/include/third_party/opus/src /d/calls/lib
+            sudo ln -s /usr/include/opus /d/calls/include/third_party/opus/src/include
+            sudo ln -s /usr/lib/x86_64-linux-gnu/libopus.a /d/calls/lib/libopus.a
+            test -f /d/calls/include/third_party/opus/src/include/opus.h
             grep -m1 "model name" /proc/cpuinfo | sed 's/^/FACT /'; free -g | sed -n 2p | sed 's/^/FACT /'
             sudo mkdir -p /d && sudo chown "$USER" /d
           else
@@ -70,7 +73,7 @@ jobs:
           set +e +o pipefail
           cd /d/t; mkdir -p logs
           for n in 1 2 3; do
-            swift build --package-path packages/${{ matrix.package }} --target ${{ matrix.target }} --scratch-path /d/b -Xswiftc -Xfrontend -Xswiftc -warn-long-function-bodies=100 -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=100 > logs/build-$n.txt 2>&1; r=$?
+            swift build --package-path packages/${{ matrix.package }} --target ${{ matrix.target }} --scratch-path /d/b -Xswiftc -Xfrontend -Xswiftc -warn-long-function-bodies=100 -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=50 -Xcc -I/usr/include/opus > logs/build-$n.txt 2>&1; r=$?
             echo "FACT build $n exit $r"; grep -aE "error:|Build complete" logs/build-$n.txt | sort -u | cut -c1-300 | head -20 | sed 's/^/FACT /'
             [ $r = 0 ] && break
           done
