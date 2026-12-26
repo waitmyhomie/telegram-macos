@@ -76,26 +76,25 @@ final class TextureEffectTests: XCTestCase {
     }
 
     private final class Pictures: LoomPictureBackend {
+        var damaged = false
         func image(of picture: LoomVectorPicture) -> LoomPixelImage? { nil }
-        func image(from data: Data, size: CGSize?, scale: CGFloat) -> LoomPixelImage? { data == Data("symbols".utf8) ? symbols : data == Data("noise".utf8) ? noise : nil }
+        func image(from data: Data, size: CGSize?, scale: CGFloat) -> LoomPixelImage? { damaged ? nil : symbols }
     }
 
     func testTheHostLoadsThePicturesOfTheApp() throws {
-        let folder = try XCTUnwrap(Bundle.main.resourceURL), names = ["rain-symbols.test", "rain-noise.test"]
-        for (name, content) in zip(names, ["symbols", "noise"]) { try Data(content.utf8).write(to: folder.appendingPathComponent(name)) }
+        let files = try FileManager.default.contentsOfDirectory(at: XCTUnwrap(Bundle.main.resourceURL), includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: .skipsHiddenFiles)
+        let sizes = files.compactMap { file in (try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])).flatMap { $0.isRegularFile == true ? (file.lastPathComponent, $0.fileSize ?? 0) : nil } }
+        let names = Array(repeating: try XCTUnwrap(sizes.min { $0.1 < $1.1 }).0, count: 2)
         let previous = LoomPictureBackends.current, pictures = Pictures()
         LoomPictureBackends.current = pictures
-        defer {
-            LoomPictureBackends.current = previous
-            for name in names { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
-        }
+        defer { LoomPictureBackends.current = previous }
         func effect(_ vertex: String, _ fragment: String, _ images: [String]) -> LoomHostedLayer? { Hosts.current.textureEffect(vertex: vertex, fragment: fragment, images: images, opacity: 0.6) { _, _, _, _ in nil } }
         let layer = try XCTUnwrap(effect("matrixVertex", "matrixFragment", names))
         XCTAssertEqual((layer.mountLayer as? SimpleLayer)?.opacity, 0.6)
         XCTAssertTrue(layer.playsMedia)
         for (vertex, fragment) in [("matrixVertex", "other"), ("other", "matrixFragment")] { XCTAssertNil(effect(vertex, fragment, names)) }
         for images in [[names[0]], names + ["missing"]] { XCTAssertNil(effect("matrixVertex", "matrixFragment", images)) }
-        try Data("damaged".utf8).write(to: folder.appendingPathComponent(names[1]))
+        pictures.damaged = true
         XCTAssertNil(effect("matrixVertex", "matrixFragment", names))
     }
 
