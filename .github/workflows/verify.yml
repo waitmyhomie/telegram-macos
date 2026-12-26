@@ -1,0 +1,49 @@
+name: Story baseline
+on:
+  push:
+    branches: [story3882-sample]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, sparse-checkout: check }
+      - uses: actions/download-artifact@v4
+        with: { name: linux-app, run-id: 51896336953, github-token: '${{ github.token }}' }
+      - run: |
+          mkdir -p app check/media
+          tar xf iv.tar.gz -C app
+          export LD_LIBRARY_PATH="$PWD/app:$PWD/app/lib"
+          ldd app/Telegram | grep 'not found' || true
+          cd check
+          convert -size 1200x800 gradient:skyblue-navy media/photo.jpg
+          python3 run.py "$PWD/../app/Telegram"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux, path: check/shots }
+  look:
+    runs-on: windows-2025
+    defaults: { run: { shell: bash } }
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, sparse-checkout: "check\nResources/tgs" }
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: 'D:/app', run-id: 51855948477, github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: helpers, path: 'D:/helpers', run-id: 51816303968, github-token: '${{ github.token }}' }
+      - name: Media
+        run: |
+          command -v ffmpeg || choco install -y --no-progress ffmpeg > /dev/null
+          mkdir -p check/media && cd check/media
+          ffmpeg -v error -f lavfi -i "gradients=s=1200x800:c0=0x3b82f6:c1=0xf97316:d=1" -frames:v 1 photo.jpg
+      - run: |
+          cp -r /d/helpers/. /d/app/ 2>/dev/null || true
+          cd check && PYTHONUTF8=1 python run.py D:/app/Telegram.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: check/shots }
