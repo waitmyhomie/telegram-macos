@@ -1,0 +1,80 @@
+name: Measure build speed
+on:
+  push:
+    branches: [measure-loom-documents, measure-slow-files]
+permissions:
+  contents: read
+env:
+  GIT_CONFIG_COUNT: 3
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: true
+  GIT_CONFIG_KEY_1: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_1: "git@github.com:"
+  GIT_CONFIG_KEY_2: core.symlinks
+  GIT_CONFIG_VALUE_2: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{ os: ubuntu-24.04, kind: slow, package: TelegramHost, target: TelegramStart }]
+    name: ${{ matrix.kind }} ${{ matrix.package }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    steps:
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ startsWith(matrix.os, 'windows') && 'OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1' || '' }}
+      - name: Machine
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+            sudo apt-get update -q; sudo apt-get install -y -q libasound2-dev nasm
+            grep -m1 "model name" /proc/cpuinfo | sed 's/^/FACT /'; free -g | sed -n 2p | sed 's/^/FACT /'
+            sudo mkdir -p /d && sudo chown "$USER" /d
+          else
+            powershell -c '(Get-CimInstance Win32_Processor).Name; (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB' | sed 's/^/FACT /'
+          fi
+          echo "FACT $(nproc) cores"; df -h | sed 's/^/FACT /'; swift --version 2>&1 | sed 's/^/FACT /'
+      - name: Sources
+        run: |
+          git clone -q --depth 2 -b "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" /d/t && cd /d/t
+          git submodule update --init --depth 1 -- packages/Loom third-party/widget-sandbox third-party/twidget submodules/libprisma submodules/tlottie submodules/tinyasr
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+          git log -1 --format='FACT parent %P'
+      - name: Engine
+        run: |
+          cd /d/t
+          for f in $(type -ap ccache sccache | sort -u); do sudo mv "$f" "$f.aside" 2>/dev/null || mv "$f" "$f.aside" || mv "$f.exe" "$f.exe.aside"; done
+          E=$([ "$RUNNER_OS" = Windows ] && echo D:/e || echo /d/e)
+          python -B tools/engine/stage.py $E; rm -rf $E/cache/lean-*
+          echo "TELEGRAM_ENGINE=$E" >> "$GITHUB_ENV"
+          mkdir -p /d/calls; echo "CLIENT_CALLS_LIBRARY=${E%e}calls" >> "$GITHUB_ENV"; echo "VOICE_OPUS_LIBRARY=${E%e}calls" >> "$GITHUB_ENV"
+          (cd $E && cargo build --release --manifest-path native/Cargo.toml 2>&1 | tail -2)
+      - name: Documents
+        if: matrix.kind == 'documents'
+        run: |
+          cd /d/t; X=; S=/d/b; [ "$RUNNER_OS" = Windows ] && X="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" && S=D:/b
+          python -B .github/speed/documents.py ${{ matrix.package }} $S 3 $X
+      - name: Slow files
+        if: matrix.kind == 'slow'
+        run: |
+          set +e +o pipefail
+          cd /d/t; mkdir -p logs
+          for n in 1 2 3; do
+            swift build --package-path packages/${{ matrix.package }} --target ${{ matrix.target }} --scratch-path /d/b -Xswiftc -Xfrontend -Xswiftc -warn-long-function-bodies=100 -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=100 > logs/build-$n.txt 2>&1; r=$?
+            echo "FACT build $n exit $r"; grep -aE "error:|Build complete" logs/build-$n.txt | sort -u | cut -c1-300 | head -20 | sed 's/^/FACT /'
+            [ $r = 0 ] && break
+          done
+          cat logs/build-*.txt > logs/all.txt; python -B .github/speed/slow.py logs/all.txt; df -h /d | sed 's/^/FACT /'
+          exit $r
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "${{ matrix.kind }}-${{ matrix.package }}-${{ matrix.os }}", path: "${{ runner.os == 'Windows' && 'D:/t/logs' || '/d/t/logs' }}" }
