@@ -1,0 +1,33 @@
+name: Look at the app on Windows
+on:
+  push:
+    branches: [story3882-probe]
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, sparse-checkout: "check\nResources/tgs" }
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: 'D:/app', run-id: 51855948477, github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: helpers, path: 'D:/helpers', run-id: 51816303968, github-token: '${{ github.token }}' }
+      - name: Media
+        run: |
+          command -v ffmpeg || choco install -y --no-progress ffmpeg > /dev/null
+          mkdir -p check/media && cd check/media
+          ffmpeg -v error -f lavfi -i "gradients=s=1200x800:c0=0x3b82f6:c1=0xf97316:d=1" -frames:v 1 photo.jpg
+      - run: |
+          cp -r /d/helpers/. /d/app/ 2>/dev/null || true
+          cd check && PYTHONUTF8=1 python run.py D:/app/Telegram.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: check/shots }
