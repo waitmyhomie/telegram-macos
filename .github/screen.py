@@ -27,8 +27,9 @@ def build(label, marker=None):
     print("Starting", label)
     start = time.monotonic()
     with log.open("wb") as stream:
-        result = subprocess.run([sys.executable, "-B", builder, "--engine", "D:/e", "--scratch", "D:/b"], stdout=stream, stderr=subprocess.STDOUT)
+        result = subprocess.run([sys.executable, "-B", ".github/audit_build.py", builder, "--engine", "D:/e", "--scratch", "D:/b"], stdout=stream, stderr=subprocess.STDOUT)
     elapsed = time.monotonic() - start
+    (logs / "current.audit").replace(logs / (label + ".audit"))
     lines = log.read_text(encoding="utf8", errors="replace").splitlines()
     if result.returncode:
         print(*[line[:400] for line in lines if "error:" in line][:12], *[line[:400] for line in lines[-15:]], sep="\n")
