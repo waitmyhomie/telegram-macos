@@ -1,0 +1,497 @@
+name: Verify packages
+on:
+  push:
+    branches: [settings-copies-check]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: verify-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - { os: ubuntu-24.04, package: InAppSettings, args: "", engine: "1", ref: "9babd2b0e4a12bdbef239c525b27e6520252207a" }
+          - { os: ubuntu-24.04, package: TelegramCoreBackend, args: "", engine: "1", ref: "9babd2b0e4a12bdbef239c525b27e6520252207a" }
+          - { os: ubuntu-24.04, package: TelegramMedia, args: "", engine: "1", ref: "9babd2b0e4a12bdbef239c525b27e6520252207a" }
+          - { os: ubuntu-24.04, package: ChatHistoryModel, args: "", engine: "1", ref: "9babd2b0e4a12bdbef239c525b27e6520252207a" }
+          - { os: ubuntu-24.04, package: InstantPageRendering, args: "", engine: "1", ref: "9babd2b0e4a12bdbef239c525b27e6520252207a" }
+          - { os: ubuntu-24.04, package: FeatureScreensUI, args: "", engine: "1", ref: "9babd2b0e4a12bdbef239c525b27e6520252207a" }
+          - { os: ubuntu-24.04, package: SettingsUI, args: "", engine: "1", ref: "9babd2b0e4a12bdbef239c525b27e6520252207a" }
+          - { os: ubuntu-24.04, package: ChatUI, args: "", engine: "1", ref: "9babd2b0e4a12bdbef239c525b27e6520252207a" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang-18 lld-18 lld llvm-18 cmake ninja-build meson gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          [ -n "${{ matrix.engine }}" ] || exit 0
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: More sources
+        run: git submodule update --init --depth 1 -- third-party/widget-sandbox third-party/twidget submodules/libprisma submodules/tlottie
+      - if: matrix.package == 'TelegramHost'
+        run: |
+          F=packages/TelegramHost/Tests/TelegramTests/AccountMediaTests.swift
+          sed -i 's/^import InputDataUI$/@testable import InputDataUI/' $F; echo "FACT testable $(grep -c '^@testable import InputDataUI' $F)"
+      - name: Engine
+        if: matrix.engine
+        run: |
+          engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          python -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: A library to link with
+        if: matrix.engine
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          C="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/calls"; mkdir -p "$C/lib"
+          if [ "$RUNNER_OS" = Windows ]; then
+            gh run download 51821527035 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"; ls "$C/lib" | head -20 | sed 's/^/FACT lib /'
+            cygpath -w "$C/lib" >> "$GITHUB_PATH"
+          fi
+          echo "CALLS=$C" >> "$GITHUB_ENV"; echo "CLIENT_CALLS_LIBRARY=$C/lib" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$C/lib" >> "$GITHUB_ENV"
+      - name: The window library
+        if: matrix.package == 'TelegramHost'
+        run: |
+          cd packages/Loom/Devkit/gpui && cargo rustc --locked --release --lib --crate-type cdylib --features capture
+          echo "LOOM_HOST_LIBRARY=$PWD/target/release" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$PWD/target/release" >> "$GITHUB_ENV"
+      - name: The real library
+        if: runner.os == 'Linux' && matrix.engine
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set +e
+          [ "$RUNNER_OS" = Windows ] && exit 0
+          for n in $(seq 1 3); do
+            rm -rf /tmp/real; gh run download 51941423495 -R "$GITHUB_REPOSITORY" -n calls-linux -D /tmp/real 2> /dev/null && break; sleep 45
+          done
+          cp -r /tmp/real/. "$CALLS/" && ls -la "$CALLS/lib" | grep call_engine | sed 's/^/FACT real /'
+          printf '#include <stddef.h>\n#include <stdint.h>\n#include <stdbool.h>\nbool call_engine_next_decoder_message(uint64_t d, void *m) { return false; }\nsize_t call_engine_decoder_message_bytes(uint64_t d, uint8_t *b, size_t c) { return 0; }\nvoid call_engine_decoder_answer(uint64_t d, const uint8_t *b, size_t c) {}\nvoid call_engine_decoder_ended(uint64_t d) {}\n' > "$RUNNER_TEMP/decoders.c"
+          for s in next_decoder_message decoder_answer; do nm -D "$CALLS/lib/libcall_engine.so" | grep -q " T call_engine_$s" && echo "FACT has $s" || echo "FACT lacks $s"; done
+          gcc -shared -fPIC -o "$CALLS/lib/libdecoders.so" "$RUNNER_TEMP/decoders.c" && echo "FACT stub built"; exit 0
+      - name: Build
+        run: |
+          set +e +o pipefail
+          if [ "$RUNNER_OS" = Windows ]; then F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          elif [ "${{ matrix.package }}" = TelegramHost ]; then F="-Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc -Xlinker -lfreetype -Xlinker -lfontconfig"; echo "VOICE_OPUS_LIBRARY=$CALLS" >> "$GITHUB_ENV"; export VOICE_OPUS_LIBRARY="$CALLS"
+          else F=""; fi
+          case "${{ matrix.package }}" in ChatUI|TelegramHost) F="$F -Xlinker $CALLS/lib/libdecoders.so";; esac
+          echo "F=$F" >> "$GITHUB_ENV"
+          for n in 1 2 3; do
+            swift build --build-tests --package-path packages/${{ matrix.package }} --scratch-path .build/p $F > build.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' build.log | grep -aE "error:|undefined|cannot find|Build complete" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            grep -aqE "\.swift:[0-9]+:[0-9]+: (.\[[0-9;]*m)*error" build.log && break
+            tail -12 build.log | cut -c1-300 | sed "s/^/FACT tail /"
+          done
+          exit $r
+      - name: Resources
+        if: matrix.package == 'TelegramHost'
+        run: |
+          O=$(find .build/p -name TelegramTests.so -o -name 'TelegramTests-test-runner' | head -1 | xargs dirname); echo "FACT out $O"
+          python3 - "$O" <<'Q'
+          import sys
+          from pathlib import Path
+          R=Path.cwd(); o=Path(sys.argv[1])
+          skins=R/"skins/OfficialSkins"; print("FACT skins",skins.exists())
+          r=[*([skins] if skins.exists() else []),*(R/"Resources/tgs").rglob("*.tgs"),*(f for e in ("json","tgs") for f in (R/"Resources/lottie").glob("*."+e)),*(f for d in ("audio","notifies","premium","sounds") for f in (R/"Resources"/d).glob("[!.]*")),*(R/"Resources/data"/n for n in ("PhoneCountries.txt","builtin-wallpaper-svg","mime-types.txt","countries")),R/"Telegram-Mac/Assets.xcassets/AppIcon.appiconset/Logo_64.png",R/"Telegram-Mac/en.lproj"]
+          for f in r:
+              if not (o/f.name).exists(): (o/f.name).symlink_to(f)
+          print("FACT linked",len(r))
+          Q
+      - name: Test
+        run: |
+          set +e +o pipefail
+          P=packages/${{ matrix.package }}
+          if [ "${{ matrix.package }}" = PlatformServices ]; then
+            swift test --skip-build --package-path $P --scratch-path .build/p $F > one.log 2>&1; r=$?
+            grep -aE "error:|Fatal|crashed|Executed [0-9]{3,} tests" one.log | sort -u | cut -c1-420 | sed 's/^/FACT /'; echo "FACT whole exit=$r"; exit $r
+          fi
+          for c in $(swift test list --skip-build --package-path $P --scratch-path .build/p $F 2>/dev/null | tr -d '\r' | grep -oE "^[A-Za-z]+\.[A-Za-z0-9]+" | sort -u); do
+            timeout 500 swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "$c/" > one.log 2>&1; r=$?
+            echo $c >> all.txt; echo "FACT CLASS $c exit=$r $(grep -aoE "Executed [1-9][0-9]* tests?, with.*failures?|Test run with [1-9].*" one.log | sort -u | tr '\n' ';')"
+            [ $r = 0 ] || { grep -aE "error:|Fatal|crashed" one.log | cut -c1-420 | tail -25 | sed 's/^/FACT    /'; bad=1; }
+          done
+          [ "${{ matrix.package }}" = TelegramHost ] && for t in testAnIncomingCallRingsInOneWindowIsAnsweredAndLeavesNothingAfterItsEnd testTheCallButtonOfAChatStartsACallAndASecondCallIsMissed; do swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "AccountMediaTests/$t" > one.log 2>&1; echo "FACT ALONE $t $? $(grep -aE 'error:' one.log | cut -c1-300 | head -4)"; done
+          [ "${{ matrix.package }}" = ModelPreviewUI ] && for n in 1 2 3 4 5 6 7 8 9 10; do swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "ModelPreviewLoaderTests/" > one.log 2>&1; echo "FACT AGAIN $n exit=$? $(grep -aE 'error:' one.log | grep -oE 'Tests.swift:[0-9]+: error.{0,900}' | head -2 | tr '\n' ' ')"; done
+          n=$(cat all.txt 2>/dev/null | wc -l); echo "FACT classes $n"; [ $n -gt 0 ] || bad=1; exit ${bad:-0}
+      - name: Old records
+        if: runner.os == 'Linux' && matrix.package == 'InAppSettings' && !cancelled()
+        run: |
+          set +e +o pipefail
+          P=packages/InAppSettings; T=$P/Tests/InAppSettingsTests/OldRecordsTests.swift
+          git fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY.git 2875706ed87248e1563e20e1f13d60dc19454992 || git fetch -q --depth 1 https://github.com/TelegramMessenger/telegram-macos.git 2875706ed87248e1563e20e1f13d60dc19454992
+          for k in old new; do
+            rm -rf $P; [ $k = old ] && git checkout -q FETCH_HEAD -- $P || git checkout -q 9babd2b0e4a12bdbef239c525b27e6520252207a -- $P
+            [ $k = old ] && echo aW1wb3J0IFBvc3Rib3gKaW1wb3J0IFRlbGVncmFtQ29yZQppbXBvcnQgWENUZXN0CkB0ZXN0YWJsZSBpbXBvcnQgSW5BcHBTZXR0aW5ncwoKZmluYWwgY2xhc3MgT2xkUmVjb3Jkc1Rlc3RzOiBYQ1Rlc3RDYXNlIHsKICAgIHByaXZhdGUgZnVuYyBtb2RlKF8gcGVyY2VudDogSW50MzIpIC0+IExpdGVNb2RlIHsgdmFyIG1vZGUgPSBMaXRlTW9kZS5zdGFuZGFydDsgbW9kZS5lbmFibGVkID0gdHJ1ZTsgbW9kZS5sb3dCYXR0ZXJ5UGVyY2VudCA9IHBlcmNlbnQ7IG1vZGUua2V5cyA9IFsuYmx1ciwgLmdpZl07IG1vZGUubGlxdWlkR2xhc3NFbmFibGVkID0gZmFsc2U7IHJldHVybiBtb2RlIH0KICAgIHByaXZhdGUgdmFyIGNvdW50ID0gMAogICAgcHJpdmF0ZSBmdW5jIGNoZWNrPFQ6IENvZGFibGU+KF8gbmFtZTogU3RyaW5nLCBfIHZhbHVlOiBULCBfIG9yaWdpbmFsOiBUKSB0aHJvd3MgewogICAgICAgIGxldCBmaWxlID0gVVJMKGZpbGVVUkxXaXRoUGF0aDogIi90bXAvb2xkLXJlY29yZHMiKS5hcHBlbmRpbmdQYXRoQ29tcG9uZW50KG5hbWUpCiAgICAgICAgbGV0IGVudHJ5ID0gdHJ5IFhDVFVud3JhcChQcmVmZXJlbmNlc0VudHJ5KHZhbHVlKSkKICAgICAgICBpZiBuYW1lLmNvbnRhaW5zKCIuIikgeyBYQ1RBc3NlcnROb3RFcXVhbChlbnRyeSwgUHJlZmVyZW5jZXNFbnRyeShvcmlnaW5hbCksIG5hbWUpIH0KICAgICAgICBjb3VudCArPSAxCiAgICAgICAgdHJ5IGVudHJ5LmRhdGEud3JpdGUodG86IGZpbGUpCiAgICB9CgogICAgZnVuYyB0ZXN0UmVjb3JkcygpIHRocm93cyB7CiAgICAgICAgdHJ5IEZpbGVNYW5hZ2VyLmRlZmF1bHQuY3JlYXRlRGlyZWN0b3J5KGF0UGF0aDogIi90bXAvb2xkLXJlY29yZHMiLCB3aXRoSW50ZXJtZWRpYXRlRGlyZWN0b3JpZXM6IHRydWUpCiAgICAgICAgZG8gewogICAgICAgICAgICBsZXQgdmFsdWU6IEFkZGl0aW9uYWxTZXR0aW5ncyA9IEFkZGl0aW9uYWxTZXR0aW5ncyh1c2VUb3VjaElkOiB0cnVlLCBwcmV2aWV3Q2hhdHM6IHRydWUsIGFsd2F5c0RhcmtNb2RlOiB0cnVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkFkZGl0aW9uYWxTZXR0aW5ncyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBZGRpdGlvbmFsU2V0dGluZ3MudXNlVG91Y2hJZC4wIiwgdmFsdWUud2l0aFVwZGF0ZWRUb3VjaElkKGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQWRkaXRpb25hbFNldHRpbmdzLnByZXZpZXdDaGF0cy4xIiwgdmFsdWUud2l0aFVwZGF0ZWRQcmV2aWV3Q2hhdHMoZmFsc2UpLCB2YWx1ZSkKICAgICAgICB9CiAgICAgICAgZG8gewogICAgICAgICAgICBsZXQgdmFsdWU6IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzID0gQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogdHJ1ZSwgY2hhbm5lbHM6IGZhbHNlLCBmaWxlU2l6ZTogMTExKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzLnByaXZhdGVDaGF0cy4wIiwgdmFsdWUud2l0aFVwZGF0ZWRQcml2YXRlQ2hhdHModHJ1ZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzLmdyb3VwQ2hhdHMuMSIsIHZhbHVlLndpdGhVcGRhdGVkR3JvdXBDaGF0cyhmYWxzZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzLmNoYW5uZWxzLjIiLCB2YWx1ZS53aXRoVXBkYXRlZENoYW5uZWxzKHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycy5maWxlU2l6ZS4zIiwgdmFsdWUud2l0aFVwZGF0ZWRTaXplTGltaXQoSW50MzIubWF4KSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMuZmlsZVNpemUuNCIsIHZhbHVlLndpdGhVcGRhdGVkU2l6ZUxpbWl0KC01KSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMuZmlsZVNpemUuNSIsIHZhbHVlLndpdGhVcGRhdGVkU2l6ZUxpbWl0KG5pbCksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3JpZXMgPSBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcmllcyhwaG90bzogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogdHJ1ZSwgY2hhbm5lbHM6IGZhbHNlLCBmaWxlU2l6ZTogMTExKSwgdmlkZW86IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzKHByaXZhdGVDaGF0czogdHJ1ZSwgZ3JvdXBDaGF0czogZmFsc2UsIGNoYW5uZWxzOiB0cnVlLCBmaWxlU2l6ZTogMjIyKSwgZmlsZXM6IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzKHByaXZhdGVDaGF0czogZmFsc2UsIGdyb3VwQ2hhdHM6IGZhbHNlLCBjaGFubmVsczogdHJ1ZSwgZmlsZVNpemU6IG5pbCkpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3JpZXMiLCB2YWx1ZSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3JpZXMucGhvdG8uMCIsIHZhbHVlLndpdGhVcGRhdGVkUGhvdG8oQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiB0cnVlLCBncm91cENoYXRzOiBmYWxzZSwgY2hhbm5lbHM6IHRydWUsIGZpbGVTaXplOiAyMjIpKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3JpZXMudmlkZW8uMSIsIHZhbHVlLndpdGhVcGRhdGVkVmlkZW8oQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogZmFsc2UsIGNoYW5uZWxzOiB0cnVlLCBmaWxlU2l6ZTogbmlsKSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yaWVzLmZpbGVzLjIiLCB2YWx1ZS53aXRoVXBkYXRlZEZpbGVzKEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzKHByaXZhdGVDaGF0czogZmFsc2UsIGdyb3VwQ2hhdHM6IHRydWUsIGNoYW5uZWxzOiBmYWxzZSwgZmlsZVNpemU6IDExMSkpLCB2YWx1ZSkKICAgICAgICB9CiAgICAgICAgZG8gewogICAgICAgICAgICBsZXQgdmFsdWU6IEF1dG9tYXRpY01lZGlhRG93bmxvYWRTZXR0aW5ncyA9IEF1dG9tYXRpY01lZGlhRG93bmxvYWRTZXR0aW5ncyhjYXRlZ29yaWVzOiBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcmllcyhwaG90bzogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogdHJ1ZSwgY2hhbm5lbHM6IGZhbHNlLCBmaWxlU2l6ZTogMTExKSwgdmlkZW86IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzKHByaXZhdGVDaGF0czogdHJ1ZSwgZ3JvdXBDaGF0czogZmFsc2UsIGNoYW5uZWxzOiB0cnVlLCBmaWxlU2l6ZTogMjIyKSwgZmlsZXM6IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzKHByaXZhdGVDaGF0czogZmFsc2UsIGdyb3VwQ2hhdHM6IGZhbHNlLCBjaGFubmVsczogdHJ1ZSwgZmlsZVNpemU6IG5pbCkpLCBhdXRvbWF0aWNEb3dubG9hZDogZmFsc2UsIGRvd25sb2FkRm9sZGVyOiAiL09sZCIsIGF1dG9tYXRpY1NhdmVEb3dubG9hZGVkRmlsZXM6IHRydWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZFNldHRpbmdzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRTZXR0aW5ncy5jYXRlZ29yaWVzLjAiLCB2YWx1ZS53aXRoVXBkYXRlZENhdGVnb3JpZXMoQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3JpZXMocGhvdG86IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzKHByaXZhdGVDaGF0czogZmFsc2UsIGdyb3VwQ2hhdHM6IGZhbHNlLCBjaGFubmVsczogdHJ1ZSwgZmlsZVNpemU6IG5pbCksIHZpZGVvOiBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycyhwcml2YXRlQ2hhdHM6IGZhbHNlLCBncm91cENoYXRzOiB0cnVlLCBjaGFubmVsczogZmFsc2UsIGZpbGVTaXplOiAxMTEpLCBmaWxlczogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiB0cnVlLCBncm91cENoYXRzOiBmYWxzZSwgY2hhbm5lbHM6IHRydWUsIGZpbGVTaXplOiAyMjIpKSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRTZXR0aW5ncy5hdXRvbWF0aWNEb3dubG9hZC4xIiwgdmFsdWUud2l0aFVwZGF0ZWRBdXRvbWF0aWNEb3dubG9hZCh0cnVlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZFNldHRpbmdzLmRvd25sb2FkRm9sZGVyLjIiLCB2YWx1ZS53aXRoVXBkYXRlZERvd25sb2FkRm9sZGVyKCIvTmV3IiksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogQXV0b3BsYXlNZWRpYVByZWZlcmVuY2VzID0gQXV0b3BsYXlNZWRpYVByZWZlcmVuY2VzKGdpZnM6IGZhbHNlLCB2aWRlb3M6IHRydWUsIHNvdW5kT25Ib3ZlcjogZmFsc2UsIHByZWxvYWRWaWRlb3M6IHRydWUsIGxvb3BBbmltYXRlZFN0aWNrZXJzOiBmYWxzZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvcGxheU1lZGlhUHJlZmVyZW5jZXMiLCB2YWx1ZSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b3BsYXlNZWRpYVByZWZlcmVuY2VzLmdpZnMuMCIsIHZhbHVlLndpdGhVcGRhdGVkQXV0b3BsYXlHaWZzKHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvcGxheU1lZGlhUHJlZmVyZW5jZXMudmlkZW9zLjEiLCB2YWx1ZS53aXRoVXBkYXRlZEF1dG9wbGF5VmlkZW9zKGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b3BsYXlNZWRpYVByZWZlcmVuY2VzLnNvdW5kT25Ib3Zlci4yIiwgdmFsdWUud2l0aFVwZGF0ZWRBdXRvcGxheVNvdW5kT25Ib3Zlcih0cnVlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b3BsYXlNZWRpYVByZWZlcmVuY2VzLnByZWxvYWRWaWRlb3MuMyIsIHZhbHVlLndpdGhVcGRhdGVkQXV0b3BsYXlQcmVsb2FkVmlkZW9zKGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b3BsYXlNZWRpYVByZWZlcmVuY2VzLmxvb3BBbmltYXRlZFN0aWNrZXJzLjQiLCB2YWx1ZS53aXRoVXBkYXRlZExvb3BBbmltYXRlZFN0aWNrZXJzKHRydWUpLCB2YWx1ZSkKICAgICAgICB9CiAgICAgICAgZG8gewogICAgICAgICAgICBsZXQgdmFsdWU6IEJhc2VBcHBsaWNhdGlvblNldHRpbmdzID0gQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MoaGFuZGxlSW5BcHBLZXlzOiB0cnVlLCBzaWRlYmFyOiBmYWxzZSwgc2hvd0NhbGxzVGFiOiBmYWxzZSwgc2hvd0NvbnRhY3RzVGFiOiB0cnVlLCBsYXRlc3RBcnRpY2xlczogZmFsc2UsIHByZWRpY3RFbW9qaTogZmFsc2UsIGJpZ0Vtb2ppOiB0cnVlLCBzdGF0dXNCYXI6IGZhbHNlLCB0cmFuc2xhdGVDaGFubmVsczogdHJ1ZSwgZG9Ob3RUcmFuc2xhdGU6IFsiZGUiXSwgcGF5d2FsbDogLmluaXQodGltZXN0YW1wOiA3NywgY291bnQ6IDIpLCBsaXRlTW9kZTogbW9kZSg0MCksIGhpZ2hRdWFsaXR5U3RvcmllczogdHJ1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncy5zaG93Q2FsbHNUYWIuMCIsIHZhbHVlLndpdGhVcGRhdGVkU2hvd0NhbGxzVGFiKHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncy5zaG93Q29udGFjdHNUYWIuMSIsIHZhbHVlLndpdGhVcGRhdGVkU2hvd0NvbnRhY3RzVGFiKGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3Muc2lkZWJhci4yIiwgdmFsdWUud2l0aFVwZGF0ZWRTaWRlYmFyKHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncy50cmFuc2xhdGVDaGF0cy4zIiwgdmFsdWUud2l0aFVwZGF0ZWRUcmFuc2xhdGVDaGFubmVscyhmYWxzZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLnByZWRpY3RFbW9qaS40IiwgdmFsdWUud2l0aFVwZGF0ZWRQcmVkaWN0RW1vamkodHJ1ZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLmJpZ0Vtb2ppLjUiLCB2YWx1ZS53aXRoVXBkYXRlZEJpZ0Vtb2ppKGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3Muc3RhdHVzQmFyLjYiLCB2YWx1ZS53aXRoVXBkYXRlZFN0YXR1c0Jhcih0cnVlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MuZG9Ob3RUcmFuc2xhdGUuNyIsIHZhbHVlLndpdGhVcGRhdGVkRG9Ob3RUcmFuc2xhdGUoWyJmciJdKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MucGF5d2FsbC44IiwgdmFsdWUud2l0aFVwZGF0ZWRQYXl3YWxsKG5pbCksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLnBheXdhbGwuOSIsIHZhbHVlLndpdGhVcGRhdGVkUGF5d2FsbCguaW5pdCh0aW1lc3RhbXA6IDUsIGNvdW50OiA5KSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLmhpZ2hRdWFsaXR5U3Rvcmllcy4xMCIsIHZhbHVlLndpdGhVcGRhdGVkU3Rvcmllc1F1YWlsaXR5KGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MubGl0ZU1vZGUuMTEiLCB2YWx1ZS51cGRhdGVMaXRlTW9kZSB7IF8gaW4gbW9kZSgxNTApIH0sIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogQ2hhdExpc3RGb2xkZXJzU2V0dGluZ3MgPSBDaGF0TGlzdEZvbGRlcnNTZXR0aW5ncyhzaWRlYmFyOiB0cnVlLCBpbnRlcmFjdGVkOiB0cnVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkNoYXRMaXN0Rm9sZGVyc1NldHRpbmdzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkNoYXRMaXN0Rm9sZGVyc1NldHRpbmdzLnNpZGViYXIuMCIsIHZhbHVlLndpdGhVcGRhdGVkU2lkZWJhcihmYWxzZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkNoYXRMaXN0Rm9sZGVyc1NldHRpbmdzLmludGVyYWN0ZWQuMSIsIHZhbHVlLndpdGhVcGRhdGVkU2lkZWJhckludGVyYWN0ZWQoZmFsc2UpLCB2YWx1ZSkKICAgICAgICB9CiAgICAgICAgZG8gewogICAgICAgICAgICBsZXQgdmFsdWU6IERvY2tTZXR0aW5ncyA9IERvY2tTZXR0aW5ncyhpY29uU2VsZWN0ZWQ6ICJvbGQiKQogICAgICAgICAgICB0cnkgY2hlY2soIkRvY2tTZXR0aW5ncyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJEb2NrU2V0dGluZ3MuaWNvblNlbGVjdGVkLjAiLCB2YWx1ZS53aXRoVXBkYXRlZEljb24oIm5ldyIpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJEb2NrU2V0dGluZ3MuaWNvblNlbGVjdGVkLjEiLCB2YWx1ZS53aXRoVXBkYXRlZEljb24obmlsKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzID0gSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncyhlbmFibGVkOiBmYWxzZSwgcGxheVNvdW5kczogZmFsc2UsIHRvbmU6IC5idW5kbGVkQ2xhc3NpYyhpZDogMyksIGRpc3BsYXlQcmV2aWV3czogZmFsc2UsIG11dGVVbnRpbDogOSwgdG90YWxVbnJlYWRDb3VudERpc3BsYXlTdHlsZTogLmZpbHRlcmVkLCB0b3RhbFVucmVhZENvdW50RGlzcGxheUNhdGVnb3J5OiAubWVzc2FnZXMsIHRvdGFsVW5yZWFkQ291bnRJbmNsdWRlVGFnczogWy5ncm91cF0sIG5vdGlmeUFsbEFjY291bnRzOiBmYWxzZSwgc2hvd05vdGlmaWNhdGlvbnNPdXRPZkZvY3VzOiBmYWxzZSwgYmFkZ2VFbmFibGVkOiBmYWxzZSwgcmVxdWVzdFVzZXJBdHRlbnRpb246IHRydWUsIGRlcHJlY2F0ZWROb3RpY2U6IDEyKQogICAgICAgICAgICB0cnkgY2hlY2soIkluQXBwTm90aWZpY2F0aW9uU2V0dGluZ3MiLCB2YWx1ZSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncy5lbmFibGVkLjAiLCB2YWx1ZS53aXRoVXBkYXRlZEVuYWJsZXModHJ1ZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkluQXBwTm90aWZpY2F0aW9uU2V0dGluZ3MudG9uZS4xIiwgdmFsdWUud2l0aFVwZGF0ZWRUb25lKC5jbG91ZChmaWxlSWQ6IDgpKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncy5kaXNwbGF5UHJldmlld3MuMiIsIHZhbHVlLndpdGhVcGRhdGVkRGlzcGxheVByZXZpZXdzKHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLm11dGVVbnRpbC4zIiwgdmFsdWUud2l0aFVwZGF0ZWRNdXRlVW50aWwoLTQpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLnRvdGFsVW5yZWFkQ291bnREaXNwbGF5Q2F0ZWdvcnkuNCIsIHZhbHVlLndpdGhVcGRhdGVkVG90YWxVbnJlYWRDb3VudERpc3BsYXlDYXRlZ29yeSguY2hhdHMpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLm5vdGlmeUFsbEFjY291bnRzLjUiLCB2YWx1ZS53aXRoVXBkYXRlZE5vdGlmeUFsbEFjY291bnRzKHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLnRvdGFsVW5yZWFkQ291bnRJbmNsdWRlVGFncy42IiwgdmFsdWUud2l0aFVwZGF0ZWRUb3RhbFVucmVhZENvdW50SW5jbHVkZVRhZ3MoWy5jaGFubmVsXSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkluQXBwTm90aWZpY2F0aW9uU2V0dGluZ3Muc2hvd05vdGlmaWNhdGlvbnNPdXRPZkZvY3VzLjciLCB2YWx1ZS53aXRoVXBkYXRlZFNub29mKHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLmJhZGdlRW5hYmxlZC44IiwgdmFsdWUud2l0aFVwZGF0ZWRCYWRnZUVuYWJsZWQodHJ1ZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkluQXBwTm90aWZpY2F0aW9uU2V0dGluZ3MucmVxdWVzdFVzZXJBdHRlbnRpb24uOSIsIHZhbHVlLndpdGhVcGRhdGVkUmVxdWVzdFVzZXJBdHRlbnRpb24oZmFsc2UpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLmRlcHJlY2F0ZWROb3RpY2UuMTAiLCB2YWx1ZS53aXRoVXBkYXRlZERlcHJlY2F0ZWROb3RpY2UobmlsKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBJbnN0YW50Vmlld0FwcGVhcmFuY2UgPSBJbnN0YW50Vmlld0FwcGVhcmFuY2UoZm9udFNlcmlmOiB0cnVlLCBzdGF0ZTogW01lZGlhSWQobmFtZXNwYWNlOiAxLCBpZDogMik6IElWUmVhZFN0YXRlKGJsb2NrSWQ6IDMsIGJsb2NrT2Zmc2V0OiA0KV0pCiAgICAgICAgICAgIHRyeSBjaGVjaygiSW5zdGFudFZpZXdBcHBlYXJhbmNlIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkluc3RhbnRWaWV3QXBwZWFyYW5jZS5mb250U2VyaWYuMCIsIHZhbHVlLndpdGhVcGRhdGVkRm9udFNlcmlmKGZhbHNlKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBQYXNzY29kZVNldHRpbmdzID0gUGFzc2NvZGVTZXR0aW5ncyh0aW1lb3V0OiA2MCkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJQYXNzY29kZVNldHRpbmdzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIlBhc3Njb2RlU2V0dGluZ3MudGltZW91dC4wIiwgdmFsdWUud2l0aFVwZGF0ZWRUaW1lb3V0KC0xKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiUGFzc2NvZGVTZXR0aW5ncy50aW1lb3V0LjEiLCB2YWx1ZS53aXRoVXBkYXRlZFRpbWVvdXQobmlsKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBTdGlja2VyU2V0dGluZ3MgPSBTdGlja2VyU2V0dGluZ3MoZW1vamlTdGlja2VyU3VnZ2VzdGlvbk1vZGU6IC5pbnN0YWxsZWQsIHRyZW5kaW5nQ2xvc2VkT246IDYsIGR5bmFtaWNQYWNrT3JkZXI6IGZhbHNlKQogICAgICAgICAgICB0cnkgY2hlY2soIlN0aWNrZXJTZXR0aW5ncyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJTdGlja2VyU2V0dGluZ3MuZW1vamlTdGlja2VyU3VnZ2VzdGlvbk1vZGUuMCIsIHZhbHVlLndpdGhVcGRhdGVkRW1vamlTdGlja2VyU3VnZ2VzdGlvbk1vZGUoLm5vbmUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJTdGlja2VyU2V0dGluZ3MuZHluYW1pY1BhY2tPcmRlci4xIiwgdmFsdWUud2l0aFVwZGF0ZWREeW5hbWljUGFja09yZGVyKHRydWUpLCB2YWx1ZSkKICAgICAgICB9CiAgICAgICAgZG8gewogICAgICAgICAgICBsZXQgdmFsdWU6IFNvbWVBY2NvdW50U2V0dGluZ3MgPSBTb21lQWNjb3VudFNldHRpbmdzKGxhc3RDaGF0UmVpbmRleFRpbWU6IDEsIGFwcFZlcnNpb246ICIyIiwgZm9jdXNJbnRlbnRTdGF0dXNGYWxsYmFjazogMywgZm9jdXNJbnRlbnRTdGF0dXNBY3RpdmU6IDQsIGZvY3VzSW50ZW50U3RhdHVzRW5hYmxlZDogdHJ1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJTb21lQWNjb3VudFNldHRpbmdzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgIH0KICAgICAgICBwcmludCgiUkVDT1JEUyIsIGNvdW50KQogICAgfQp9Cg== | base64 -d > $T || echo aW1wb3J0IFBvc3Rib3gKaW1wb3J0IFRlbGVncmFtQ29yZQppbXBvcnQgWENUZXN0CkB0ZXN0YWJsZSBpbXBvcnQgSW5BcHBTZXR0aW5ncwoKZmluYWwgY2xhc3MgT2xkUmVjb3Jkc1Rlc3RzOiBYQ1Rlc3RDYXNlIHsKICAgIHByaXZhdGUgZnVuYyBtb2RlKF8gcGVyY2VudDogSW50MzIpIC0+IExpdGVNb2RlIHsgdmFyIG1vZGUgPSBMaXRlTW9kZS5zdGFuZGFydDsgbW9kZS5lbmFibGVkID0gdHJ1ZTsgbW9kZS5sb3dCYXR0ZXJ5UGVyY2VudCA9IHBlcmNlbnQ7IG1vZGUua2V5cyA9IFsuYmx1ciwgLmdpZl07IG1vZGUubGlxdWlkR2xhc3NFbmFibGVkID0gZmFsc2U7IHJldHVybiBtb2RlIH0KICAgIHByaXZhdGUgdmFyIGNvdW50ID0gMAogICAgcHJpdmF0ZSBmdW5jIGNoZWNrPFQ6IENvZGFibGU+KF8gbmFtZTogU3RyaW5nLCBfIHZhbHVlOiBULCBfIG9yaWdpbmFsOiBUKSB0aHJvd3MgewogICAgICAgIGxldCBmaWxlID0gVVJMKGZpbGVVUkxXaXRoUGF0aDogIi90bXAvb2xkLXJlY29yZHMiKS5hcHBlbmRpbmdQYXRoQ29tcG9uZW50KG5hbWUpCiAgICAgICAgbGV0IGVudHJ5ID0gdHJ5IFhDVFVud3JhcChQcmVmZXJlbmNlc0VudHJ5KHZhbHVlKSkKICAgICAgICBpZiBuYW1lLmNvbnRhaW5zKCIuIikgeyBYQ1RBc3NlcnROb3RFcXVhbChlbnRyeSwgUHJlZmVyZW5jZXNFbnRyeShvcmlnaW5hbCksIG5hbWUpIH0KICAgICAgICBjb3VudCArPSAxCiAgICAgICAgbGV0IG9sZCA9IFByZWZlcmVuY2VzRW50cnkoZGF0YTogdHJ5IERhdGEoY29udGVudHNPZjogZmlsZSkpCiAgICAgICAgWENUQXNzZXJ0RXF1YWwoZW50cnksIG9sZCwgbmFtZSkKICAgICAgICBYQ1RBc3NlcnRFcXVhbChQcmVmZXJlbmNlc0VudHJ5KHRyeSBYQ1RVbndyYXAob2xkLmdldChULnNlbGYpLCBuYW1lKSksIG9sZCwgbmFtZSkKICAgIH0KCiAgICBmdW5jIHRlc3RSZWNvcmRzKCkgdGhyb3dzIHsKICAgICAgICB0cnkgRmlsZU1hbmFnZXIuZGVmYXVsdC5jcmVhdGVEaXJlY3RvcnkoYXRQYXRoOiAiL3RtcC9vbGQtcmVjb3JkcyIsIHdpdGhJbnRlcm1lZGlhdGVEaXJlY3RvcmllczogdHJ1ZSkKICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogQWRkaXRpb25hbFNldHRpbmdzID0gQWRkaXRpb25hbFNldHRpbmdzKHVzZVRvdWNoSWQ6IHRydWUsIHByZXZpZXdDaGF0czogdHJ1ZSwgYWx3YXlzRGFya01vZGU6IHRydWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQWRkaXRpb25hbFNldHRpbmdzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkFkZGl0aW9uYWxTZXR0aW5ncy51c2VUb3VjaElkLjAiLCB2YWx1ZS53aXRoKFwudXNlVG91Y2hJZCwgZmFsc2UpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBZGRpdGlvbmFsU2V0dGluZ3MucHJldmlld0NoYXRzLjEiLCB2YWx1ZS53aXRoKFwucHJldmlld0NoYXRzLCBmYWxzZSksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMgPSBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycyhwcml2YXRlQ2hhdHM6IGZhbHNlLCBncm91cENoYXRzOiB0cnVlLCBjaGFubmVsczogZmFsc2UsIGZpbGVTaXplOiAxMTEpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMiLCB2YWx1ZSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMucHJpdmF0ZUNoYXRzLjAiLCB2YWx1ZS53aXRoKFwucHJpdmF0ZUNoYXRzLCB0cnVlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMuZ3JvdXBDaGF0cy4xIiwgdmFsdWUud2l0aChcLmdyb3VwQ2hhdHMsIGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMuY2hhbm5lbHMuMiIsIHZhbHVlLndpdGgoXC5jaGFubmVscywgdHJ1ZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzLmZpbGVTaXplLjMiLCB2YWx1ZS53aXRoKFwuZmlsZVNpemUsIEludDMyLm1heCksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzLmZpbGVTaXplLjQiLCB2YWx1ZS53aXRoKFwuZmlsZVNpemUsIC01KSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMuZmlsZVNpemUuNSIsIHZhbHVlLndpdGgoXC5maWxlU2l6ZSwgbmlsKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcmllcyA9IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yaWVzKHBob3RvOiBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycyhwcml2YXRlQ2hhdHM6IGZhbHNlLCBncm91cENoYXRzOiB0cnVlLCBjaGFubmVsczogZmFsc2UsIGZpbGVTaXplOiAxMTEpLCB2aWRlbzogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiB0cnVlLCBncm91cENoYXRzOiBmYWxzZSwgY2hhbm5lbHM6IHRydWUsIGZpbGVTaXplOiAyMjIpLCBmaWxlczogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogZmFsc2UsIGNoYW5uZWxzOiB0cnVlLCBmaWxlU2l6ZTogbmlsKSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcmllcyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcmllcy5waG90by4wIiwgdmFsdWUud2l0aChcLnBob3RvLCBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycyhwcml2YXRlQ2hhdHM6IHRydWUsIGdyb3VwQ2hhdHM6IGZhbHNlLCBjaGFubmVsczogdHJ1ZSwgZmlsZVNpemU6IDIyMikpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcmllcy52aWRlby4xIiwgdmFsdWUud2l0aChcLnZpZGVvLCBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycyhwcml2YXRlQ2hhdHM6IGZhbHNlLCBncm91cENoYXRzOiBmYWxzZSwgY2hhbm5lbHM6IHRydWUsIGZpbGVTaXplOiBuaWwpKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3JpZXMuZmlsZXMuMiIsIHZhbHVlLndpdGgoXC5maWxlcywgQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogdHJ1ZSwgY2hhbm5lbHM6IGZhbHNlLCBmaWxlU2l6ZTogMTExKSksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogQXV0b21hdGljTWVkaWFEb3dubG9hZFNldHRpbmdzID0gQXV0b21hdGljTWVkaWFEb3dubG9hZFNldHRpbmdzKGNhdGVnb3JpZXM6IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yaWVzKHBob3RvOiBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycyhwcml2YXRlQ2hhdHM6IGZhbHNlLCBncm91cENoYXRzOiB0cnVlLCBjaGFubmVsczogZmFsc2UsIGZpbGVTaXplOiAxMTEpLCB2aWRlbzogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiB0cnVlLCBncm91cENoYXRzOiBmYWxzZSwgY2hhbm5lbHM6IHRydWUsIGZpbGVTaXplOiAyMjIpLCBmaWxlczogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogZmFsc2UsIGNoYW5uZWxzOiB0cnVlLCBmaWxlU2l6ZTogbmlsKSksIGF1dG9tYXRpY0Rvd25sb2FkOiBmYWxzZSwgZG93bmxvYWRGb2xkZXI6ICIvT2xkIiwgYXV0b21hdGljU2F2ZURvd25sb2FkZWRGaWxlczogdHJ1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvbWF0aWNNZWRpYURvd25sb2FkU2V0dGluZ3MiLCB2YWx1ZSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZFNldHRpbmdzLmNhdGVnb3JpZXMuMCIsIHZhbHVlLndpdGgoXC5jYXRlZ29yaWVzLCBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcmllcyhwaG90bzogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogZmFsc2UsIGNoYW5uZWxzOiB0cnVlLCBmaWxlU2l6ZTogbmlsKSwgdmlkZW86IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzKHByaXZhdGVDaGF0czogZmFsc2UsIGdyb3VwQ2hhdHM6IHRydWUsIGNoYW5uZWxzOiBmYWxzZSwgZmlsZVNpemU6IDExMSksIGZpbGVzOiBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycyhwcml2YXRlQ2hhdHM6IHRydWUsIGdyb3VwQ2hhdHM6IGZhbHNlLCBjaGFubmVsczogdHJ1ZSwgZmlsZVNpemU6IDIyMikpKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZFNldHRpbmdzLmF1dG9tYXRpY0Rvd25sb2FkLjEiLCB2YWx1ZS53aXRoKFwuYXV0b21hdGljRG93bmxvYWQsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvbWF0aWNNZWRpYURvd25sb2FkU2V0dGluZ3MuZG93bmxvYWRGb2xkZXIuMiIsIHZhbHVlLndpdGgoXC5kb3dubG9hZEZvbGRlciwgIi9OZXciKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBBdXRvcGxheU1lZGlhUHJlZmVyZW5jZXMgPSBBdXRvcGxheU1lZGlhUHJlZmVyZW5jZXMoZ2lmczogZmFsc2UsIHZpZGVvczogdHJ1ZSwgc291bmRPbkhvdmVyOiBmYWxzZSwgcHJlbG9hZFZpZGVvczogdHJ1ZSwgbG9vcEFuaW1hdGVkU3RpY2tlcnM6IGZhbHNlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9wbGF5TWVkaWFQcmVmZXJlbmNlcyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvcGxheU1lZGlhUHJlZmVyZW5jZXMuZ2lmcy4wIiwgdmFsdWUud2l0aChcLmdpZnMsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvcGxheU1lZGlhUHJlZmVyZW5jZXMudmlkZW9zLjEiLCB2YWx1ZS53aXRoKFwudmlkZW9zLCBmYWxzZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9wbGF5TWVkaWFQcmVmZXJlbmNlcy5zb3VuZE9uSG92ZXIuMiIsIHZhbHVlLndpdGgoXC5zb3VuZE9uSG92ZXIsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvcGxheU1lZGlhUHJlZmVyZW5jZXMucHJlbG9hZFZpZGVvcy4zIiwgdmFsdWUud2l0aChcLnByZWxvYWRWaWRlb3MsIGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b3BsYXlNZWRpYVByZWZlcmVuY2VzLmxvb3BBbmltYXRlZFN0aWNrZXJzLjQiLCB2YWx1ZS53aXRoKFwubG9vcEFuaW1hdGVkU3RpY2tlcnMsIHRydWUpLCB2YWx1ZSkKICAgICAgICB9CiAgICAgICAgZG8gewogICAgICAgICAgICBsZXQgdmFsdWU6IEJhc2VBcHBsaWNhdGlvblNldHRpbmdzID0gQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MoaGFuZGxlSW5BcHBLZXlzOiB0cnVlLCBzaWRlYmFyOiBmYWxzZSwgc2hvd0NhbGxzVGFiOiBmYWxzZSwgc2hvd0NvbnRhY3RzVGFiOiB0cnVlLCBsYXRlc3RBcnRpY2xlczogZmFsc2UsIHByZWRpY3RFbW9qaTogZmFsc2UsIGJpZ0Vtb2ppOiB0cnVlLCBzdGF0dXNCYXI6IGZhbHNlLCB0cmFuc2xhdGVDaGF0czogdHJ1ZSwgZG9Ob3RUcmFuc2xhdGU6IFsiZGUiXSwgcGF5d2FsbDogLmluaXQodGltZXN0YW1wOiA3NywgY291bnQ6IDIpLCBsaXRlTW9kZTogbW9kZSg0MCksIGhpZ2hRdWFsaXR5U3RvcmllczogdHJ1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncy5zaG93Q2FsbHNUYWIuMCIsIHZhbHVlLndpdGgoXC5zaG93Q2FsbHNUYWIsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncy5zaG93Q29udGFjdHNUYWIuMSIsIHZhbHVlLndpdGgoXC5zaG93Q29udGFjdHNUYWIsIGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3Muc2lkZWJhci4yIiwgdmFsdWUud2l0aChcLnNpZGViYXIsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncy50cmFuc2xhdGVDaGF0cy4zIiwgdmFsdWUud2l0aChcLnRyYW5zbGF0ZUNoYXRzLCBmYWxzZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLnByZWRpY3RFbW9qaS40IiwgdmFsdWUud2l0aChcLnByZWRpY3RFbW9qaSwgdHJ1ZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLmJpZ0Vtb2ppLjUiLCB2YWx1ZS53aXRoKFwuYmlnRW1vamksIGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3Muc3RhdHVzQmFyLjYiLCB2YWx1ZS53aXRoKFwuc3RhdHVzQmFyLCB0cnVlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MuZG9Ob3RUcmFuc2xhdGUuNyIsIHZhbHVlLndpdGgoXC5kb05vdFRyYW5zbGF0ZSwgWyJmciJdKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MucGF5d2FsbC44IiwgdmFsdWUud2l0aChcLnBheXdhbGwsIG5pbCksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLnBheXdhbGwuOSIsIHZhbHVlLndpdGgoXC5wYXl3YWxsLCAuaW5pdCh0aW1lc3RhbXA6IDUsIGNvdW50OiA5KSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLmhpZ2hRdWFsaXR5U3Rvcmllcy4xMCIsIHZhbHVlLndpdGgoXC5oaWdoUXVhbGl0eVN0b3JpZXMsIGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MubGl0ZU1vZGUuMTEiLCB2YWx1ZS51cGRhdGVMaXRlTW9kZSB7IF8gaW4gbW9kZSgxNTApIH0sIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogQ2hhdExpc3RGb2xkZXJzU2V0dGluZ3MgPSBDaGF0TGlzdEZvbGRlcnNTZXR0aW5ncyhzaWRlYmFyOiB0cnVlLCBpbnRlcmFjdGVkOiB0cnVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkNoYXRMaXN0Rm9sZGVyc1NldHRpbmdzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkNoYXRMaXN0Rm9sZGVyc1NldHRpbmdzLnNpZGViYXIuMCIsIHZhbHVlLndpdGgoXC5zaWRlYmFyLCBmYWxzZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkNoYXRMaXN0Rm9sZGVyc1NldHRpbmdzLmludGVyYWN0ZWQuMSIsIHZhbHVlLndpdGgoXC5pbnRlcmFjdGVkLCBmYWxzZSksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogRG9ja1NldHRpbmdzID0gRG9ja1NldHRpbmdzKGljb25TZWxlY3RlZDogIm9sZCIpCiAgICAgICAgICAgIHRyeSBjaGVjaygiRG9ja1NldHRpbmdzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkRvY2tTZXR0aW5ncy5pY29uU2VsZWN0ZWQuMCIsIHZhbHVlLndpdGgoXC5pY29uU2VsZWN0ZWQsICJuZXciKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiRG9ja1NldHRpbmdzLmljb25TZWxlY3RlZC4xIiwgdmFsdWUud2l0aChcLmljb25TZWxlY3RlZCwgbmlsKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzID0gSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncyhlbmFibGVkOiBmYWxzZSwgcGxheVNvdW5kczogZmFsc2UsIHRvbmU6IC5idW5kbGVkQ2xhc3NpYyhpZDogMyksIGRpc3BsYXlQcmV2aWV3czogZmFsc2UsIG11dGVVbnRpbDogOSwgdG90YWxVbnJlYWRDb3VudERpc3BsYXlTdHlsZTogLmZpbHRlcmVkLCB0b3RhbFVucmVhZENvdW50RGlzcGxheUNhdGVnb3J5OiAubWVzc2FnZXMsIHRvdGFsVW5yZWFkQ291bnRJbmNsdWRlVGFnczogWy5ncm91cF0sIG5vdGlmeUFsbEFjY291bnRzOiBmYWxzZSwgc2hvd05vdGlmaWNhdGlvbnNPdXRPZkZvY3VzOiBmYWxzZSwgYmFkZ2VFbmFibGVkOiBmYWxzZSwgcmVxdWVzdFVzZXJBdHRlbnRpb246IHRydWUsIGRlcHJlY2F0ZWROb3RpY2U6IDEyKQogICAgICAgICAgICB0cnkgY2hlY2soIkluQXBwTm90aWZpY2F0aW9uU2V0dGluZ3MiLCB2YWx1ZSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncy5lbmFibGVkLjAiLCB2YWx1ZS53aXRoKFwuZW5hYmxlZCwgdHJ1ZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkluQXBwTm90aWZpY2F0aW9uU2V0dGluZ3MudG9uZS4xIiwgdmFsdWUud2l0aChcLnRvbmUsIC5jbG91ZChmaWxlSWQ6IDgpKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncy5kaXNwbGF5UHJldmlld3MuMiIsIHZhbHVlLndpdGgoXC5kaXNwbGF5UHJldmlld3MsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLm11dGVVbnRpbC4zIiwgdmFsdWUud2l0aChcLm11dGVVbnRpbCwgLTQpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLnRvdGFsVW5yZWFkQ291bnREaXNwbGF5Q2F0ZWdvcnkuNCIsIHZhbHVlLndpdGgoXC50b3RhbFVucmVhZENvdW50RGlzcGxheUNhdGVnb3J5LCAuY2hhdHMpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLm5vdGlmeUFsbEFjY291bnRzLjUiLCB2YWx1ZS53aXRoKFwubm90aWZ5QWxsQWNjb3VudHMsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLnRvdGFsVW5yZWFkQ291bnRJbmNsdWRlVGFncy42IiwgdmFsdWUud2l0aChcLnRvdGFsVW5yZWFkQ291bnRJbmNsdWRlVGFncywgWy5jaGFubmVsXSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkluQXBwTm90aWZpY2F0aW9uU2V0dGluZ3Muc2hvd05vdGlmaWNhdGlvbnNPdXRPZkZvY3VzLjciLCB2YWx1ZS53aXRoKFwuc2hvd05vdGlmaWNhdGlvbnNPdXRPZkZvY3VzLCB0cnVlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncy5iYWRnZUVuYWJsZWQuOCIsIHZhbHVlLndpdGgoXC5iYWRnZUVuYWJsZWQsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLnJlcXVlc3RVc2VyQXR0ZW50aW9uLjkiLCB2YWx1ZS53aXRoKFwucmVxdWVzdFVzZXJBdHRlbnRpb24sIGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncy5kZXByZWNhdGVkTm90aWNlLjEwIiwgdmFsdWUud2l0aChcLmRlcHJlY2F0ZWROb3RpY2UsIG5pbCksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogSW5zdGFudFZpZXdBcHBlYXJhbmNlID0gSW5zdGFudFZpZXdBcHBlYXJhbmNlKGZvbnRTZXJpZjogdHJ1ZSwgc3RhdGU6IFtNZWRpYUlkKG5hbWVzcGFjZTogMSwgaWQ6IDIpOiBJVlJlYWRTdGF0ZShibG9ja0lkOiAzLCBibG9ja09mZnNldDogNCldKQogICAgICAgICAgICB0cnkgY2hlY2soIkluc3RhbnRWaWV3QXBwZWFyYW5jZSIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbnN0YW50Vmlld0FwcGVhcmFuY2UuZm9udFNlcmlmLjAiLCB2YWx1ZS53aXRoKFwuZm9udFNlcmlmLCBmYWxzZSksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogUGFzc2NvZGVTZXR0aW5ncyA9IFBhc3Njb2RlU2V0dGluZ3ModGltZW91dDogNjApCiAgICAgICAgICAgIHRyeSBjaGVjaygiUGFzc2NvZGVTZXR0aW5ncyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJQYXNzY29kZVNldHRpbmdzLnRpbWVvdXQuMCIsIHZhbHVlLndpdGgoXC50aW1lb3V0LCAtMSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIlBhc3Njb2RlU2V0dGluZ3MudGltZW91dC4xIiwgdmFsdWUud2l0aChcLnRpbWVvdXQsIG5pbCksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogU3RpY2tlclNldHRpbmdzID0gU3RpY2tlclNldHRpbmdzKGVtb2ppU3RpY2tlclN1Z2dlc3Rpb25Nb2RlOiAuaW5zdGFsbGVkLCB0cmVuZGluZ0Nsb3NlZE9uOiA2LCBkeW5hbWljUGFja09yZGVyOiBmYWxzZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJTdGlja2VyU2V0dGluZ3MiLCB2YWx1ZSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiU3RpY2tlclNldHRpbmdzLmVtb2ppU3RpY2tlclN1Z2dlc3Rpb25Nb2RlLjAiLCB2YWx1ZS53aXRoKFwuZW1vamlTdGlja2VyU3VnZ2VzdGlvbk1vZGUsIC5ub25lKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiU3RpY2tlclNldHRpbmdzLmR5bmFtaWNQYWNrT3JkZXIuMSIsIHZhbHVlLndpdGgoXC5keW5hbWljUGFja09yZGVyLCB0cnVlKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBTb21lQWNjb3VudFNldHRpbmdzID0gU29tZUFjY291bnRTZXR0aW5ncyhsYXN0Q2hhdFJlaW5kZXhUaW1lOiAxLCBhcHBWZXJzaW9uOiAiMiIsIGZvY3VzSW50ZW50U3RhdHVzRmFsbGJhY2s6IDMsIGZvY3VzSW50ZW50U3RhdHVzQWN0aXZlOiA0LCBmb2N1c0ludGVudFN0YXR1c0VuYWJsZWQ6IHRydWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiU29tZUFjY291bnRTZXR0aW5ncyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICB9CiAgICAgICAgcHJpbnQoIlJFQ09SRFMiLCBjb3VudCkKICAgIH0KfQo= | base64 -d > $T
+            swift test --package-path $P --scratch-path .build/p $F --filter OldRecordsTests/ > one.log 2>&1; r=$?
+            echo "FACT RECORDS $k exit=$r $(grep -aE '^RECORDS|Executed [1-9]' one.log | sort -u | tr '\n' ' ') functions=$(grep -rhoE 'func (withUpdated|updateLiteMode)' $P/Sources | wc -l)"
+            [ $r = 0 ] || { grep -aE "error:" one.log | cut -c1-400 | head -30 | sed 's/^/FACT    /'; bad=1; }
+          done
+          ls /tmp/old-records | wc -l | sed 's/^/FACT files /'; exit ${bad:-0}
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: after, ref: "9babd2b0e4a12bdbef239c525b27e6520252207a" }
+          - { name: before, ref: "2875706ed87248e1563e20e1f13d60dc19454992" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ""
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ""
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb xauth imagemagick xdotool libasound2-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang-18 lld-18 lld llvm-18 cmake ninja-build meson gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
+      - name: Converter of strings
+        run: |
+          if ! command -v plutil; then
+            f="$(find "$(dirname "$(realpath "$(command -v swift)")")" /usr/share/swift /opt -name plutil -type f 2>/dev/null | head -1)"
+            if [ -n "$f" ]; then dirname "$f" >> "$GITHUB_PATH"; echo "FACT plutil at $f"
+            else
+              mkdir -p "$RUNNER_TEMP/bin"; printf '#!/bin/sh\n[ "$1 $2 $3" = "-convert binary1 -o" ] && exec cp "$5" "$4"\nexit 1\n' > "$RUNNER_TEMP/bin/plutil"; chmod +x "$RUNNER_TEMP/bin/plutil"
+              echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"; echo "FACT plutil copies the text file"
+            fi
+          fi
+          gh run download 51941423495 -R "$GITHUB_REPOSITORY" -n calls-linux -D /tmp/ivcalls
+          nm -D /tmp/ivcalls/lib/libcall_engine.so | grep call_engine_next_decoder_message
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          git config submodule.submodules/tg_owt.url https://github.com/macosswift/tg_owt.git
+          git config submodule.submodules/tgcalls.url https://github.com/TelegramMessenger/tgcalls.git
+          git submodule update --init --depth 1 -- submodules/tg_owt submodules/tgcalls
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine third-party/td/td
+      - name: More sources
+        run: git submodule update --init --depth 1 -- third-party/widget-sandbox third-party/twidget submodules/libprisma submodules/tlottie submodules/tinyasr
+      - name: Engine
+        run: |
+          engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          python -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: A library to link with
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          C="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/calls"; mkdir -p "$C/lib"
+          if [ "$RUNNER_OS" = Windows ]; then
+            gh run download 51821527035 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"; ls "$C/lib" | head -20 | sed 's/^/FACT lib /'
+            cygpath -w "$C/lib" >> "$GITHUB_PATH"
+          elif [ "TelegramHost" != TelegramHost ]; then
+            cc -shared -fPIC -x c /dev/null -o "$C/lib/libcall_engine.so"
+          fi
+          echo "CALLS=$C" >> "$GITHUB_ENV"; echo "CLIENT_CALLS_LIBRARY=$C/lib" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$C/lib" >> "$GITHUB_ENV"
+      - name: The window library
+        if: always() && !cancelled()
+        run: |
+          cd packages/Loom/Devkit/gpui && cargo rustc --locked --release --lib --crate-type cdylib --features capture
+          echo "LOOM_HOST_LIBRARY=$PWD/target/release" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$PWD/target/release" >> "$GITHUB_ENV"
+      - name: Link dependencies
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cp -r /tmp/ivcalls/. "$CALLS/"
+          mkdir -p core-xprojects/calls/build/x64
+          cp -r /tmp/ivcalls/. core-xprojects/calls/build/x64/
+          (cd core-xprojects/calls/build/x64 && sha256sum lib/*so* > SHA256SUMS)
+          echo "VOICE_OPUS_LIBRARY=$CALLS" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$CALLS/lib" >> "$GITHUB_ENV"
+      - name: App
+        run: |
+          set +e +o pipefail
+          export CC=clang-18 CXX=clang++-18
+          for n in 1 2; do
+            python3 -B packages/TelegramHost/build.py --engine "$TELEGRAM_ENGINE" > app.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' app.log | grep -aE "error: |fatal|Build complete|cannot be accessed" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            tail -15 app.log | cut -c1-300 | sed "s/^/FACT tail /"
+          done
+          exit $r
+
+      - name: Pack
+        run: |
+          app=$(tail -1 app.log)
+          tar -chzf /tmp/iv.tar.gz --exclude='*.o' --exclude='*.swiftmodule' --exclude='*.a' --exclude='*.build' -C "$(dirname "$app")" . -C "$CALLS" lib -C "$LOOM_HOST_LIBRARY" $(cd "$LOOM_HOST_LIBRARY" && ls *.so)
+      - uses: actions/upload-artifact@v4
+        with: { name: 'app-${{ matrix.name }}', path: /tmp/iv.tar.gz }
+      - name: Look
+        run: |
+          set +e +o pipefail
+          mkdir -p look/app look/media && cd look && tar xf /tmp/iv.tar.gz -C app && echo "FACT broken links $(find app -xtype l | wc -l)" && convert -size 1200x800 gradient:'#3b82f6-#f97316' media/photo.jpg
+          export LD_LIBRARY_PATH="$PWD/app:$PWD/app/lib:$LD_LIBRARY_PATH"
+          cat > look.py <<'LOOKPY'
+          import json, os, shutil, subprocess, sys
+          here, app = os.getcwd(), sys.argv[1]
+          os.makedirs('shots', exist_ok=True)
+
+
+          def look(name, screen, *steps, root=None, size='1100x1500'):
+              folder = f'{here}/roots/{root or name}'
+              cmd = ['xvfb-run', '-a', '-s', '-screen 0 1400x1700x24', app, '--root', folder, '--sample', here + '/media', '--day', '--size', size, '--open', screen, '--wait', '6', *steps, '--wait', '2', '--wait', '2', '--shot', f'{here}/shots/{name}.png', '--tree', f'{here}/shots/{name}.json']
+              try:
+                  r = subprocess.run(cmd, capture_output=True, text=True, errors='replace', timeout=150)
+                  code, log = r.returncode, r.stdout + r.stderr
+              except subprocess.TimeoutExpired as e:
+                  code, log = 'timeout', str(e.stderr)[-1500:]
+              print('FACT', name, 'exit', code, flush=True)
+              if code != 0:
+                  print('\n'.join('FACT    ' + l[:260] for l in log.splitlines()[-10:]), flush=True)
+              try:
+                  return json.load(open(f'shots/{name}.json', encoding='utf8'))
+              except Exception as e:
+                  print('FACT    no tree', repr(e))
+                  return []
+
+
+          def find(tree, end):
+              ids = [str(e['id']) for e in tree if e.get('id')]
+              return next((i for i in ids if i == end), None) or next((i for i in ids if i.endswith('.' + end) or i.endswith('/' + end)), None)
+
+
+          def state(tree):
+              return [{k: v for k, v in e.items() if k in ('id', 'text', 'label', 'value', 'on', 'enabled', 'selected', 'accessibility', 'traits')} for e in tree]
+
+
+          pages = {
+              'settings.notifications': 'allAccounts enabled messagePreviews bounce snoof includeGroups includeChannels unreadCountCategory badgeEnabled'.split(),
+              'settings.general': 'bigEmoji contactsTab callsTab statusBar previewChats'.split(),
+              'settings.data_storage': 'autoplayGifs autoplayVideos autoDownload'.split(),
+              'settings.litemode': [], 'settings.language': [], 'stickers.installed': [], 'settings.passcode_settings': [], 'calls.settings': [], 'calls.groupsettings': [],
+          }
+          for page, taps in pages.items():
+              tree = look(page + '-1-opened', page)
+              ids = sorted({str(e['id']) for e in tree if e.get('id')})
+              print('FACT    ids', ids[:70], flush=True)
+              if tree:
+                  print('FACT    keys', sorted({k for e in tree for k in e}))
+              have = [find(tree, t) for t in taps]
+              print('FACT    not on the page:', [t for t, h in zip(taps, have) if not h])
+              steps = [s for h in have if h for s in ('--tap', h, '--wait', '1')]
+              if not steps:
+                  continue
+              changed = look(page + '-2-switched', page, *steps)
+              again = look(page + '-3-after-restart', page, root=page + '-2-switched')
+              print('FACT    changed by the taps:', state(changed) != state(tree), 'kept after a restart:', state(again) == state(changed), flush=True)
+          tree = look('download-1-opened', 'settings.data_storage', '--tap', 'photo', '--wait', '3')
+          have = [h for h in (find(tree, t) for t in ('privateChats', 'groupChats', 'channels')) if h]
+          print('FACT    ids', sorted({str(e['id']) for e in tree if e.get('id')})[:60], have)
+          look('download-2-switched', 'settings.data_storage', '--tap', 'photo', '--wait', '3', *[s for h in have for s in ('--tap', h, '--wait', '1')])
+          look('download-3-after-restart', 'settings.data_storage', root='download-2-switched')
+          look('chat', 'chat.screen', '--wait', '2', size='1100x800')
+
+          LOOKPY
+          python3 look.py app/Telegram; exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'shots-${{ matrix.name }}', path: look/shots }
+  windows:
+    needs: [package, app]
+    if: always() && !cancelled()
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { os: windows-2022, package: InAppSettings, args: "OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1", engine: "1", ref: "9babd2b0e4a12bdbef239c525b27e6520252207a" }
+          - { os: windows-2022, package: TelegramCoreBackend, args: "OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1", engine: "1", ref: "9babd2b0e4a12bdbef239c525b27e6520252207a" }
+          - { os: windows-2022, package: SettingsUI, args: "OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1", engine: "1", ref: "9babd2b0e4a12bdbef239c525b27e6520252207a" }
+          - { os: windows-2022, package: ModelPreviewUI, args: "OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1", engine: "1", ref: "dfd3cfa13b3ff5aa5b00ce131d1cd04a092b61fb" }
+          - { os: windows-2022, package: ModelPreviewUI, args: "OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1", engine: "1", ref: "0dcaf6637b61619be4a38e4e3674df15ea4cacc6" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang-18 lld-18 lld llvm-18 cmake ninja-build meson gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          [ -n "${{ matrix.engine }}" ] || exit 0
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: More sources
+        run: git submodule update --init --depth 1 -- third-party/widget-sandbox third-party/twidget submodules/libprisma submodules/tlottie
+      - if: matrix.package == 'TelegramHost'
+        run: |
+          F=packages/TelegramHost/Tests/TelegramTests/AccountMediaTests.swift
+          sed -i 's/^import InputDataUI$/@testable import InputDataUI/' $F; echo "FACT testable $(grep -c '^@testable import InputDataUI' $F)"
+      - name: Engine
+        if: matrix.engine
+        run: |
+          engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          python -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: A library to link with
+        if: matrix.engine
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          C="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/calls"; mkdir -p "$C/lib"
+          if [ "$RUNNER_OS" = Windows ]; then
+            gh run download 51821527035 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"; ls "$C/lib" | head -20 | sed 's/^/FACT lib /'
+            cygpath -w "$C/lib" >> "$GITHUB_PATH"
+          fi
+          echo "CALLS=$C" >> "$GITHUB_ENV"; echo "CLIENT_CALLS_LIBRARY=$C/lib" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$C/lib" >> "$GITHUB_ENV"
+      - name: The window library
+        if: matrix.package == 'TelegramHost'
+        run: |
+          cd packages/Loom/Devkit/gpui && cargo rustc --locked --release --lib --crate-type cdylib --features capture
+          echo "LOOM_HOST_LIBRARY=$PWD/target/release" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$PWD/target/release" >> "$GITHUB_ENV"
+      - name: The real library
+        if: runner.os == 'Linux' && matrix.engine
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set +e
+          [ "$RUNNER_OS" = Windows ] && exit 0
+          for n in $(seq 1 3); do
+            rm -rf /tmp/real; gh run download 51941423495 -R "$GITHUB_REPOSITORY" -n calls-linux -D /tmp/real 2> /dev/null && break; sleep 45
+          done
+          cp -r /tmp/real/. "$CALLS/" && ls -la "$CALLS/lib" | grep call_engine | sed 's/^/FACT real /'
+          printf '#include <stddef.h>\n#include <stdint.h>\n#include <stdbool.h>\nbool call_engine_next_decoder_message(uint64_t d, void *m) { return false; }\nsize_t call_engine_decoder_message_bytes(uint64_t d, uint8_t *b, size_t c) { return 0; }\nvoid call_engine_decoder_answer(uint64_t d, const uint8_t *b, size_t c) {}\nvoid call_engine_decoder_ended(uint64_t d) {}\n' > "$RUNNER_TEMP/decoders.c"
+          for s in next_decoder_message decoder_answer; do nm -D "$CALLS/lib/libcall_engine.so" | grep -q " T call_engine_$s" && echo "FACT has $s" || echo "FACT lacks $s"; done
+          gcc -shared -fPIC -o "$CALLS/lib/libdecoders.so" "$RUNNER_TEMP/decoders.c" && echo "FACT stub built"; exit 0
+      - name: Build
+        run: |
+          set +e +o pipefail
+          if [ "$RUNNER_OS" = Windows ]; then F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          elif [ "${{ matrix.package }}" = TelegramHost ]; then F="-Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc -Xlinker -lfreetype -Xlinker -lfontconfig"; echo "VOICE_OPUS_LIBRARY=$CALLS" >> "$GITHUB_ENV"; export VOICE_OPUS_LIBRARY="$CALLS"
+          else F=""; fi
+          case "${{ matrix.package }}" in ChatUI|TelegramHost) F="$F -Xlinker $CALLS/lib/libdecoders.so";; esac
+          echo "F=$F" >> "$GITHUB_ENV"
+          for n in 1 2 3; do
+            swift build --build-tests --package-path packages/${{ matrix.package }} --scratch-path .build/p $F > build.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' build.log | grep -aE "error:|undefined|cannot find|Build complete" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            grep -aqE "\.swift:[0-9]+:[0-9]+: (.\[[0-9;]*m)*error" build.log && break
+            tail -12 build.log | cut -c1-300 | sed "s/^/FACT tail /"
+          done
+          exit $r
+      - name: Resources
+        if: matrix.package == 'TelegramHost'
+        run: |
+          O=$(find .build/p -name TelegramTests.so -o -name 'TelegramTests-test-runner' | head -1 | xargs dirname); echo "FACT out $O"
+          python3 - "$O" <<'Q'
+          import sys
+          from pathlib import Path
+          R=Path.cwd(); o=Path(sys.argv[1])
+          skins=R/"skins/OfficialSkins"; print("FACT skins",skins.exists())
+          r=[*([skins] if skins.exists() else []),*(R/"Resources/tgs").rglob("*.tgs"),*(f for e in ("json","tgs") for f in (R/"Resources/lottie").glob("*."+e)),*(f for d in ("audio","notifies","premium","sounds") for f in (R/"Resources"/d).glob("[!.]*")),*(R/"Resources/data"/n for n in ("PhoneCountries.txt","builtin-wallpaper-svg","mime-types.txt","countries")),R/"Telegram-Mac/Assets.xcassets/AppIcon.appiconset/Logo_64.png",R/"Telegram-Mac/en.lproj"]
+          for f in r:
+              if not (o/f.name).exists(): (o/f.name).symlink_to(f)
+          print("FACT linked",len(r))
+          Q
+      - name: Test
+        run: |
+          set +e +o pipefail
+          P=packages/${{ matrix.package }}
+          if [ "${{ matrix.package }}" = PlatformServices ]; then
+            swift test --skip-build --package-path $P --scratch-path .build/p $F > one.log 2>&1; r=$?
+            grep -aE "error:|Fatal|crashed|Executed [0-9]{3,} tests" one.log | sort -u | cut -c1-420 | sed 's/^/FACT /'; echo "FACT whole exit=$r"; exit $r
+          fi
+          for c in $(swift test list --skip-build --package-path $P --scratch-path .build/p $F 2>/dev/null | tr -d '\r' | grep -oE "^[A-Za-z]+\.[A-Za-z0-9]+" | sort -u); do
+            timeout 500 swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "$c/" > one.log 2>&1; r=$?
+            echo $c >> all.txt; echo "FACT CLASS $c exit=$r $(grep -aoE "Executed [1-9][0-9]* tests?, with.*failures?|Test run with [1-9].*" one.log | sort -u | tr '\n' ';')"
+            [ $r = 0 ] || { grep -aE "error:|Fatal|crashed" one.log | cut -c1-420 | tail -25 | sed 's/^/FACT    /'; bad=1; }
+          done
+          [ "${{ matrix.package }}" = TelegramHost ] && for t in testAnIncomingCallRingsInOneWindowIsAnsweredAndLeavesNothingAfterItsEnd testTheCallButtonOfAChatStartsACallAndASecondCallIsMissed; do swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "AccountMediaTests/$t" > one.log 2>&1; echo "FACT ALONE $t $? $(grep -aE 'error:' one.log | cut -c1-300 | head -4)"; done
+          [ "${{ matrix.package }}" = ModelPreviewUI ] && for n in 1 2 3 4 5 6 7 8 9 10; do swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "ModelPreviewLoaderTests/" > one.log 2>&1; echo "FACT AGAIN $n exit=$? $(grep -aE 'error:' one.log | grep -oE 'Tests.swift:[0-9]+: error.{0,900}' | head -2 | tr '\n' ' ')"; done
+          n=$(cat all.txt 2>/dev/null | wc -l); echo "FACT classes $n"; [ $n -gt 0 ] || bad=1; exit ${bad:-0}
+      - name: Old records
+        if: runner.os == 'Linux' && matrix.package == 'InAppSettings' && !cancelled()
+        run: |
+          set +e +o pipefail
+          P=packages/InAppSettings; T=$P/Tests/InAppSettingsTests/OldRecordsTests.swift
+          git fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY.git 2875706ed87248e1563e20e1f13d60dc19454992 || git fetch -q --depth 1 https://github.com/TelegramMessenger/telegram-macos.git 2875706ed87248e1563e20e1f13d60dc19454992
+          for k in old new; do
+            rm -rf $P; [ $k = old ] && git checkout -q FETCH_HEAD -- $P || git checkout -q 9babd2b0e4a12bdbef239c525b27e6520252207a -- $P
+            [ $k = old ] && echo aW1wb3J0IFBvc3Rib3gKaW1wb3J0IFRlbGVncmFtQ29yZQppbXBvcnQgWENUZXN0CkB0ZXN0YWJsZSBpbXBvcnQgSW5BcHBTZXR0aW5ncwoKZmluYWwgY2xhc3MgT2xkUmVjb3Jkc1Rlc3RzOiBYQ1Rlc3RDYXNlIHsKICAgIHByaXZhdGUgZnVuYyBtb2RlKF8gcGVyY2VudDogSW50MzIpIC0+IExpdGVNb2RlIHsgdmFyIG1vZGUgPSBMaXRlTW9kZS5zdGFuZGFydDsgbW9kZS5lbmFibGVkID0gdHJ1ZTsgbW9kZS5sb3dCYXR0ZXJ5UGVyY2VudCA9IHBlcmNlbnQ7IG1vZGUua2V5cyA9IFsuYmx1ciwgLmdpZl07IG1vZGUubGlxdWlkR2xhc3NFbmFibGVkID0gZmFsc2U7IHJldHVybiBtb2RlIH0KICAgIHByaXZhdGUgdmFyIGNvdW50ID0gMAogICAgcHJpdmF0ZSBmdW5jIGNoZWNrPFQ6IENvZGFibGU+KF8gbmFtZTogU3RyaW5nLCBfIHZhbHVlOiBULCBfIG9yaWdpbmFsOiBUKSB0aHJvd3MgewogICAgICAgIGxldCBmaWxlID0gVVJMKGZpbGVVUkxXaXRoUGF0aDogIi90bXAvb2xkLXJlY29yZHMiKS5hcHBlbmRpbmdQYXRoQ29tcG9uZW50KG5hbWUpCiAgICAgICAgbGV0IGVudHJ5ID0gdHJ5IFhDVFVud3JhcChQcmVmZXJlbmNlc0VudHJ5KHZhbHVlKSkKICAgICAgICBpZiBuYW1lLmNvbnRhaW5zKCIuIikgeyBYQ1RBc3NlcnROb3RFcXVhbChlbnRyeSwgUHJlZmVyZW5jZXNFbnRyeShvcmlnaW5hbCksIG5hbWUpIH0KICAgICAgICBjb3VudCArPSAxCiAgICAgICAgdHJ5IGVudHJ5LmRhdGEud3JpdGUodG86IGZpbGUpCiAgICB9CgogICAgZnVuYyB0ZXN0UmVjb3JkcygpIHRocm93cyB7CiAgICAgICAgdHJ5IEZpbGVNYW5hZ2VyLmRlZmF1bHQuY3JlYXRlRGlyZWN0b3J5KGF0UGF0aDogIi90bXAvb2xkLXJlY29yZHMiLCB3aXRoSW50ZXJtZWRpYXRlRGlyZWN0b3JpZXM6IHRydWUpCiAgICAgICAgZG8gewogICAgICAgICAgICBsZXQgdmFsdWU6IEFkZGl0aW9uYWxTZXR0aW5ncyA9IEFkZGl0aW9uYWxTZXR0aW5ncyh1c2VUb3VjaElkOiB0cnVlLCBwcmV2aWV3Q2hhdHM6IHRydWUsIGFsd2F5c0RhcmtNb2RlOiB0cnVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkFkZGl0aW9uYWxTZXR0aW5ncyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBZGRpdGlvbmFsU2V0dGluZ3MudXNlVG91Y2hJZC4wIiwgdmFsdWUud2l0aFVwZGF0ZWRUb3VjaElkKGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQWRkaXRpb25hbFNldHRpbmdzLnByZXZpZXdDaGF0cy4xIiwgdmFsdWUud2l0aFVwZGF0ZWRQcmV2aWV3Q2hhdHMoZmFsc2UpLCB2YWx1ZSkKICAgICAgICB9CiAgICAgICAgZG8gewogICAgICAgICAgICBsZXQgdmFsdWU6IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzID0gQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogdHJ1ZSwgY2hhbm5lbHM6IGZhbHNlLCBmaWxlU2l6ZTogMTExKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzLnByaXZhdGVDaGF0cy4wIiwgdmFsdWUud2l0aFVwZGF0ZWRQcml2YXRlQ2hhdHModHJ1ZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzLmdyb3VwQ2hhdHMuMSIsIHZhbHVlLndpdGhVcGRhdGVkR3JvdXBDaGF0cyhmYWxzZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzLmNoYW5uZWxzLjIiLCB2YWx1ZS53aXRoVXBkYXRlZENoYW5uZWxzKHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycy5maWxlU2l6ZS4zIiwgdmFsdWUud2l0aFVwZGF0ZWRTaXplTGltaXQoSW50MzIubWF4KSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMuZmlsZVNpemUuNCIsIHZhbHVlLndpdGhVcGRhdGVkU2l6ZUxpbWl0KC01KSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMuZmlsZVNpemUuNSIsIHZhbHVlLndpdGhVcGRhdGVkU2l6ZUxpbWl0KG5pbCksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3JpZXMgPSBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcmllcyhwaG90bzogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogdHJ1ZSwgY2hhbm5lbHM6IGZhbHNlLCBmaWxlU2l6ZTogMTExKSwgdmlkZW86IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzKHByaXZhdGVDaGF0czogdHJ1ZSwgZ3JvdXBDaGF0czogZmFsc2UsIGNoYW5uZWxzOiB0cnVlLCBmaWxlU2l6ZTogMjIyKSwgZmlsZXM6IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzKHByaXZhdGVDaGF0czogZmFsc2UsIGdyb3VwQ2hhdHM6IGZhbHNlLCBjaGFubmVsczogdHJ1ZSwgZmlsZVNpemU6IG5pbCkpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3JpZXMiLCB2YWx1ZSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3JpZXMucGhvdG8uMCIsIHZhbHVlLndpdGhVcGRhdGVkUGhvdG8oQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiB0cnVlLCBncm91cENoYXRzOiBmYWxzZSwgY2hhbm5lbHM6IHRydWUsIGZpbGVTaXplOiAyMjIpKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3JpZXMudmlkZW8uMSIsIHZhbHVlLndpdGhVcGRhdGVkVmlkZW8oQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogZmFsc2UsIGNoYW5uZWxzOiB0cnVlLCBmaWxlU2l6ZTogbmlsKSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yaWVzLmZpbGVzLjIiLCB2YWx1ZS53aXRoVXBkYXRlZEZpbGVzKEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzKHByaXZhdGVDaGF0czogZmFsc2UsIGdyb3VwQ2hhdHM6IHRydWUsIGNoYW5uZWxzOiBmYWxzZSwgZmlsZVNpemU6IDExMSkpLCB2YWx1ZSkKICAgICAgICB9CiAgICAgICAgZG8gewogICAgICAgICAgICBsZXQgdmFsdWU6IEF1dG9tYXRpY01lZGlhRG93bmxvYWRTZXR0aW5ncyA9IEF1dG9tYXRpY01lZGlhRG93bmxvYWRTZXR0aW5ncyhjYXRlZ29yaWVzOiBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcmllcyhwaG90bzogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogdHJ1ZSwgY2hhbm5lbHM6IGZhbHNlLCBmaWxlU2l6ZTogMTExKSwgdmlkZW86IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzKHByaXZhdGVDaGF0czogdHJ1ZSwgZ3JvdXBDaGF0czogZmFsc2UsIGNoYW5uZWxzOiB0cnVlLCBmaWxlU2l6ZTogMjIyKSwgZmlsZXM6IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzKHByaXZhdGVDaGF0czogZmFsc2UsIGdyb3VwQ2hhdHM6IGZhbHNlLCBjaGFubmVsczogdHJ1ZSwgZmlsZVNpemU6IG5pbCkpLCBhdXRvbWF0aWNEb3dubG9hZDogZmFsc2UsIGRvd25sb2FkRm9sZGVyOiAiL09sZCIsIGF1dG9tYXRpY1NhdmVEb3dubG9hZGVkRmlsZXM6IHRydWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZFNldHRpbmdzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRTZXR0aW5ncy5jYXRlZ29yaWVzLjAiLCB2YWx1ZS53aXRoVXBkYXRlZENhdGVnb3JpZXMoQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3JpZXMocGhvdG86IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzKHByaXZhdGVDaGF0czogZmFsc2UsIGdyb3VwQ2hhdHM6IGZhbHNlLCBjaGFubmVsczogdHJ1ZSwgZmlsZVNpemU6IG5pbCksIHZpZGVvOiBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycyhwcml2YXRlQ2hhdHM6IGZhbHNlLCBncm91cENoYXRzOiB0cnVlLCBjaGFubmVsczogZmFsc2UsIGZpbGVTaXplOiAxMTEpLCBmaWxlczogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiB0cnVlLCBncm91cENoYXRzOiBmYWxzZSwgY2hhbm5lbHM6IHRydWUsIGZpbGVTaXplOiAyMjIpKSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRTZXR0aW5ncy5hdXRvbWF0aWNEb3dubG9hZC4xIiwgdmFsdWUud2l0aFVwZGF0ZWRBdXRvbWF0aWNEb3dubG9hZCh0cnVlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZFNldHRpbmdzLmRvd25sb2FkRm9sZGVyLjIiLCB2YWx1ZS53aXRoVXBkYXRlZERvd25sb2FkRm9sZGVyKCIvTmV3IiksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogQXV0b3BsYXlNZWRpYVByZWZlcmVuY2VzID0gQXV0b3BsYXlNZWRpYVByZWZlcmVuY2VzKGdpZnM6IGZhbHNlLCB2aWRlb3M6IHRydWUsIHNvdW5kT25Ib3ZlcjogZmFsc2UsIHByZWxvYWRWaWRlb3M6IHRydWUsIGxvb3BBbmltYXRlZFN0aWNrZXJzOiBmYWxzZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvcGxheU1lZGlhUHJlZmVyZW5jZXMiLCB2YWx1ZSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b3BsYXlNZWRpYVByZWZlcmVuY2VzLmdpZnMuMCIsIHZhbHVlLndpdGhVcGRhdGVkQXV0b3BsYXlHaWZzKHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvcGxheU1lZGlhUHJlZmVyZW5jZXMudmlkZW9zLjEiLCB2YWx1ZS53aXRoVXBkYXRlZEF1dG9wbGF5VmlkZW9zKGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b3BsYXlNZWRpYVByZWZlcmVuY2VzLnNvdW5kT25Ib3Zlci4yIiwgdmFsdWUud2l0aFVwZGF0ZWRBdXRvcGxheVNvdW5kT25Ib3Zlcih0cnVlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b3BsYXlNZWRpYVByZWZlcmVuY2VzLnByZWxvYWRWaWRlb3MuMyIsIHZhbHVlLndpdGhVcGRhdGVkQXV0b3BsYXlQcmVsb2FkVmlkZW9zKGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b3BsYXlNZWRpYVByZWZlcmVuY2VzLmxvb3BBbmltYXRlZFN0aWNrZXJzLjQiLCB2YWx1ZS53aXRoVXBkYXRlZExvb3BBbmltYXRlZFN0aWNrZXJzKHRydWUpLCB2YWx1ZSkKICAgICAgICB9CiAgICAgICAgZG8gewogICAgICAgICAgICBsZXQgdmFsdWU6IEJhc2VBcHBsaWNhdGlvblNldHRpbmdzID0gQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MoaGFuZGxlSW5BcHBLZXlzOiB0cnVlLCBzaWRlYmFyOiBmYWxzZSwgc2hvd0NhbGxzVGFiOiBmYWxzZSwgc2hvd0NvbnRhY3RzVGFiOiB0cnVlLCBsYXRlc3RBcnRpY2xlczogZmFsc2UsIHByZWRpY3RFbW9qaTogZmFsc2UsIGJpZ0Vtb2ppOiB0cnVlLCBzdGF0dXNCYXI6IGZhbHNlLCB0cmFuc2xhdGVDaGFubmVsczogdHJ1ZSwgZG9Ob3RUcmFuc2xhdGU6IFsiZGUiXSwgcGF5d2FsbDogLmluaXQodGltZXN0YW1wOiA3NywgY291bnQ6IDIpLCBsaXRlTW9kZTogbW9kZSg0MCksIGhpZ2hRdWFsaXR5U3RvcmllczogdHJ1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncy5zaG93Q2FsbHNUYWIuMCIsIHZhbHVlLndpdGhVcGRhdGVkU2hvd0NhbGxzVGFiKHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncy5zaG93Q29udGFjdHNUYWIuMSIsIHZhbHVlLndpdGhVcGRhdGVkU2hvd0NvbnRhY3RzVGFiKGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3Muc2lkZWJhci4yIiwgdmFsdWUud2l0aFVwZGF0ZWRTaWRlYmFyKHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncy50cmFuc2xhdGVDaGF0cy4zIiwgdmFsdWUud2l0aFVwZGF0ZWRUcmFuc2xhdGVDaGFubmVscyhmYWxzZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLnByZWRpY3RFbW9qaS40IiwgdmFsdWUud2l0aFVwZGF0ZWRQcmVkaWN0RW1vamkodHJ1ZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLmJpZ0Vtb2ppLjUiLCB2YWx1ZS53aXRoVXBkYXRlZEJpZ0Vtb2ppKGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3Muc3RhdHVzQmFyLjYiLCB2YWx1ZS53aXRoVXBkYXRlZFN0YXR1c0Jhcih0cnVlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MuZG9Ob3RUcmFuc2xhdGUuNyIsIHZhbHVlLndpdGhVcGRhdGVkRG9Ob3RUcmFuc2xhdGUoWyJmciJdKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MucGF5d2FsbC44IiwgdmFsdWUud2l0aFVwZGF0ZWRQYXl3YWxsKG5pbCksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLnBheXdhbGwuOSIsIHZhbHVlLndpdGhVcGRhdGVkUGF5d2FsbCguaW5pdCh0aW1lc3RhbXA6IDUsIGNvdW50OiA5KSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLmhpZ2hRdWFsaXR5U3Rvcmllcy4xMCIsIHZhbHVlLndpdGhVcGRhdGVkU3Rvcmllc1F1YWlsaXR5KGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MubGl0ZU1vZGUuMTEiLCB2YWx1ZS51cGRhdGVMaXRlTW9kZSB7IF8gaW4gbW9kZSgxNTApIH0sIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogQ2hhdExpc3RGb2xkZXJzU2V0dGluZ3MgPSBDaGF0TGlzdEZvbGRlcnNTZXR0aW5ncyhzaWRlYmFyOiB0cnVlLCBpbnRlcmFjdGVkOiB0cnVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkNoYXRMaXN0Rm9sZGVyc1NldHRpbmdzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkNoYXRMaXN0Rm9sZGVyc1NldHRpbmdzLnNpZGViYXIuMCIsIHZhbHVlLndpdGhVcGRhdGVkU2lkZWJhcihmYWxzZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkNoYXRMaXN0Rm9sZGVyc1NldHRpbmdzLmludGVyYWN0ZWQuMSIsIHZhbHVlLndpdGhVcGRhdGVkU2lkZWJhckludGVyYWN0ZWQoZmFsc2UpLCB2YWx1ZSkKICAgICAgICB9CiAgICAgICAgZG8gewogICAgICAgICAgICBsZXQgdmFsdWU6IERvY2tTZXR0aW5ncyA9IERvY2tTZXR0aW5ncyhpY29uU2VsZWN0ZWQ6ICJvbGQiKQogICAgICAgICAgICB0cnkgY2hlY2soIkRvY2tTZXR0aW5ncyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJEb2NrU2V0dGluZ3MuaWNvblNlbGVjdGVkLjAiLCB2YWx1ZS53aXRoVXBkYXRlZEljb24oIm5ldyIpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJEb2NrU2V0dGluZ3MuaWNvblNlbGVjdGVkLjEiLCB2YWx1ZS53aXRoVXBkYXRlZEljb24obmlsKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzID0gSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncyhlbmFibGVkOiBmYWxzZSwgcGxheVNvdW5kczogZmFsc2UsIHRvbmU6IC5idW5kbGVkQ2xhc3NpYyhpZDogMyksIGRpc3BsYXlQcmV2aWV3czogZmFsc2UsIG11dGVVbnRpbDogOSwgdG90YWxVbnJlYWRDb3VudERpc3BsYXlTdHlsZTogLmZpbHRlcmVkLCB0b3RhbFVucmVhZENvdW50RGlzcGxheUNhdGVnb3J5OiAubWVzc2FnZXMsIHRvdGFsVW5yZWFkQ291bnRJbmNsdWRlVGFnczogWy5ncm91cF0sIG5vdGlmeUFsbEFjY291bnRzOiBmYWxzZSwgc2hvd05vdGlmaWNhdGlvbnNPdXRPZkZvY3VzOiBmYWxzZSwgYmFkZ2VFbmFibGVkOiBmYWxzZSwgcmVxdWVzdFVzZXJBdHRlbnRpb246IHRydWUsIGRlcHJlY2F0ZWROb3RpY2U6IDEyKQogICAgICAgICAgICB0cnkgY2hlY2soIkluQXBwTm90aWZpY2F0aW9uU2V0dGluZ3MiLCB2YWx1ZSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncy5lbmFibGVkLjAiLCB2YWx1ZS53aXRoVXBkYXRlZEVuYWJsZXModHJ1ZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkluQXBwTm90aWZpY2F0aW9uU2V0dGluZ3MudG9uZS4xIiwgdmFsdWUud2l0aFVwZGF0ZWRUb25lKC5jbG91ZChmaWxlSWQ6IDgpKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncy5kaXNwbGF5UHJldmlld3MuMiIsIHZhbHVlLndpdGhVcGRhdGVkRGlzcGxheVByZXZpZXdzKHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLm11dGVVbnRpbC4zIiwgdmFsdWUud2l0aFVwZGF0ZWRNdXRlVW50aWwoLTQpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLnRvdGFsVW5yZWFkQ291bnREaXNwbGF5Q2F0ZWdvcnkuNCIsIHZhbHVlLndpdGhVcGRhdGVkVG90YWxVbnJlYWRDb3VudERpc3BsYXlDYXRlZ29yeSguY2hhdHMpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLm5vdGlmeUFsbEFjY291bnRzLjUiLCB2YWx1ZS53aXRoVXBkYXRlZE5vdGlmeUFsbEFjY291bnRzKHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLnRvdGFsVW5yZWFkQ291bnRJbmNsdWRlVGFncy42IiwgdmFsdWUud2l0aFVwZGF0ZWRUb3RhbFVucmVhZENvdW50SW5jbHVkZVRhZ3MoWy5jaGFubmVsXSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkluQXBwTm90aWZpY2F0aW9uU2V0dGluZ3Muc2hvd05vdGlmaWNhdGlvbnNPdXRPZkZvY3VzLjciLCB2YWx1ZS53aXRoVXBkYXRlZFNub29mKHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLmJhZGdlRW5hYmxlZC44IiwgdmFsdWUud2l0aFVwZGF0ZWRCYWRnZUVuYWJsZWQodHJ1ZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkluQXBwTm90aWZpY2F0aW9uU2V0dGluZ3MucmVxdWVzdFVzZXJBdHRlbnRpb24uOSIsIHZhbHVlLndpdGhVcGRhdGVkUmVxdWVzdFVzZXJBdHRlbnRpb24oZmFsc2UpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLmRlcHJlY2F0ZWROb3RpY2UuMTAiLCB2YWx1ZS53aXRoVXBkYXRlZERlcHJlY2F0ZWROb3RpY2UobmlsKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBJbnN0YW50Vmlld0FwcGVhcmFuY2UgPSBJbnN0YW50Vmlld0FwcGVhcmFuY2UoZm9udFNlcmlmOiB0cnVlLCBzdGF0ZTogW01lZGlhSWQobmFtZXNwYWNlOiAxLCBpZDogMik6IElWUmVhZFN0YXRlKGJsb2NrSWQ6IDMsIGJsb2NrT2Zmc2V0OiA0KV0pCiAgICAgICAgICAgIHRyeSBjaGVjaygiSW5zdGFudFZpZXdBcHBlYXJhbmNlIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkluc3RhbnRWaWV3QXBwZWFyYW5jZS5mb250U2VyaWYuMCIsIHZhbHVlLndpdGhVcGRhdGVkRm9udFNlcmlmKGZhbHNlKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBQYXNzY29kZVNldHRpbmdzID0gUGFzc2NvZGVTZXR0aW5ncyh0aW1lb3V0OiA2MCkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJQYXNzY29kZVNldHRpbmdzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIlBhc3Njb2RlU2V0dGluZ3MudGltZW91dC4wIiwgdmFsdWUud2l0aFVwZGF0ZWRUaW1lb3V0KC0xKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiUGFzc2NvZGVTZXR0aW5ncy50aW1lb3V0LjEiLCB2YWx1ZS53aXRoVXBkYXRlZFRpbWVvdXQobmlsKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBTdGlja2VyU2V0dGluZ3MgPSBTdGlja2VyU2V0dGluZ3MoZW1vamlTdGlja2VyU3VnZ2VzdGlvbk1vZGU6IC5pbnN0YWxsZWQsIHRyZW5kaW5nQ2xvc2VkT246IDYsIGR5bmFtaWNQYWNrT3JkZXI6IGZhbHNlKQogICAgICAgICAgICB0cnkgY2hlY2soIlN0aWNrZXJTZXR0aW5ncyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJTdGlja2VyU2V0dGluZ3MuZW1vamlTdGlja2VyU3VnZ2VzdGlvbk1vZGUuMCIsIHZhbHVlLndpdGhVcGRhdGVkRW1vamlTdGlja2VyU3VnZ2VzdGlvbk1vZGUoLm5vbmUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJTdGlja2VyU2V0dGluZ3MuZHluYW1pY1BhY2tPcmRlci4xIiwgdmFsdWUud2l0aFVwZGF0ZWREeW5hbWljUGFja09yZGVyKHRydWUpLCB2YWx1ZSkKICAgICAgICB9CiAgICAgICAgZG8gewogICAgICAgICAgICBsZXQgdmFsdWU6IFNvbWVBY2NvdW50U2V0dGluZ3MgPSBTb21lQWNjb3VudFNldHRpbmdzKGxhc3RDaGF0UmVpbmRleFRpbWU6IDEsIGFwcFZlcnNpb246ICIyIiwgZm9jdXNJbnRlbnRTdGF0dXNGYWxsYmFjazogMywgZm9jdXNJbnRlbnRTdGF0dXNBY3RpdmU6IDQsIGZvY3VzSW50ZW50U3RhdHVzRW5hYmxlZDogdHJ1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJTb21lQWNjb3VudFNldHRpbmdzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgIH0KICAgICAgICBwcmludCgiUkVDT1JEUyIsIGNvdW50KQogICAgfQp9Cg== | base64 -d > $T || echo aW1wb3J0IFBvc3Rib3gKaW1wb3J0IFRlbGVncmFtQ29yZQppbXBvcnQgWENUZXN0CkB0ZXN0YWJsZSBpbXBvcnQgSW5BcHBTZXR0aW5ncwoKZmluYWwgY2xhc3MgT2xkUmVjb3Jkc1Rlc3RzOiBYQ1Rlc3RDYXNlIHsKICAgIHByaXZhdGUgZnVuYyBtb2RlKF8gcGVyY2VudDogSW50MzIpIC0+IExpdGVNb2RlIHsgdmFyIG1vZGUgPSBMaXRlTW9kZS5zdGFuZGFydDsgbW9kZS5lbmFibGVkID0gdHJ1ZTsgbW9kZS5sb3dCYXR0ZXJ5UGVyY2VudCA9IHBlcmNlbnQ7IG1vZGUua2V5cyA9IFsuYmx1ciwgLmdpZl07IG1vZGUubGlxdWlkR2xhc3NFbmFibGVkID0gZmFsc2U7IHJldHVybiBtb2RlIH0KICAgIHByaXZhdGUgdmFyIGNvdW50ID0gMAogICAgcHJpdmF0ZSBmdW5jIGNoZWNrPFQ6IENvZGFibGU+KF8gbmFtZTogU3RyaW5nLCBfIHZhbHVlOiBULCBfIG9yaWdpbmFsOiBUKSB0aHJvd3MgewogICAgICAgIGxldCBmaWxlID0gVVJMKGZpbGVVUkxXaXRoUGF0aDogIi90bXAvb2xkLXJlY29yZHMiKS5hcHBlbmRpbmdQYXRoQ29tcG9uZW50KG5hbWUpCiAgICAgICAgbGV0IGVudHJ5ID0gdHJ5IFhDVFVud3JhcChQcmVmZXJlbmNlc0VudHJ5KHZhbHVlKSkKICAgICAgICBpZiBuYW1lLmNvbnRhaW5zKCIuIikgeyBYQ1RBc3NlcnROb3RFcXVhbChlbnRyeSwgUHJlZmVyZW5jZXNFbnRyeShvcmlnaW5hbCksIG5hbWUpIH0KICAgICAgICBjb3VudCArPSAxCiAgICAgICAgbGV0IG9sZCA9IFByZWZlcmVuY2VzRW50cnkoZGF0YTogdHJ5IERhdGEoY29udGVudHNPZjogZmlsZSkpCiAgICAgICAgWENUQXNzZXJ0RXF1YWwoZW50cnksIG9sZCwgbmFtZSkKICAgICAgICBYQ1RBc3NlcnRFcXVhbChQcmVmZXJlbmNlc0VudHJ5KHRyeSBYQ1RVbndyYXAob2xkLmdldChULnNlbGYpLCBuYW1lKSksIG9sZCwgbmFtZSkKICAgIH0KCiAgICBmdW5jIHRlc3RSZWNvcmRzKCkgdGhyb3dzIHsKICAgICAgICB0cnkgRmlsZU1hbmFnZXIuZGVmYXVsdC5jcmVhdGVEaXJlY3RvcnkoYXRQYXRoOiAiL3RtcC9vbGQtcmVjb3JkcyIsIHdpdGhJbnRlcm1lZGlhdGVEaXJlY3RvcmllczogdHJ1ZSkKICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogQWRkaXRpb25hbFNldHRpbmdzID0gQWRkaXRpb25hbFNldHRpbmdzKHVzZVRvdWNoSWQ6IHRydWUsIHByZXZpZXdDaGF0czogdHJ1ZSwgYWx3YXlzRGFya01vZGU6IHRydWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQWRkaXRpb25hbFNldHRpbmdzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkFkZGl0aW9uYWxTZXR0aW5ncy51c2VUb3VjaElkLjAiLCB2YWx1ZS53aXRoKFwudXNlVG91Y2hJZCwgZmFsc2UpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBZGRpdGlvbmFsU2V0dGluZ3MucHJldmlld0NoYXRzLjEiLCB2YWx1ZS53aXRoKFwucHJldmlld0NoYXRzLCBmYWxzZSksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMgPSBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycyhwcml2YXRlQ2hhdHM6IGZhbHNlLCBncm91cENoYXRzOiB0cnVlLCBjaGFubmVsczogZmFsc2UsIGZpbGVTaXplOiAxMTEpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMiLCB2YWx1ZSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMucHJpdmF0ZUNoYXRzLjAiLCB2YWx1ZS53aXRoKFwucHJpdmF0ZUNoYXRzLCB0cnVlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMuZ3JvdXBDaGF0cy4xIiwgdmFsdWUud2l0aChcLmdyb3VwQ2hhdHMsIGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMuY2hhbm5lbHMuMiIsIHZhbHVlLndpdGgoXC5jaGFubmVscywgdHJ1ZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzLmZpbGVTaXplLjMiLCB2YWx1ZS53aXRoKFwuZmlsZVNpemUsIEludDMyLm1heCksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzLmZpbGVTaXplLjQiLCB2YWx1ZS53aXRoKFwuZmlsZVNpemUsIC01KSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMuZmlsZVNpemUuNSIsIHZhbHVlLndpdGgoXC5maWxlU2l6ZSwgbmlsKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcmllcyA9IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yaWVzKHBob3RvOiBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycyhwcml2YXRlQ2hhdHM6IGZhbHNlLCBncm91cENoYXRzOiB0cnVlLCBjaGFubmVsczogZmFsc2UsIGZpbGVTaXplOiAxMTEpLCB2aWRlbzogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiB0cnVlLCBncm91cENoYXRzOiBmYWxzZSwgY2hhbm5lbHM6IHRydWUsIGZpbGVTaXplOiAyMjIpLCBmaWxlczogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogZmFsc2UsIGNoYW5uZWxzOiB0cnVlLCBmaWxlU2l6ZTogbmlsKSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcmllcyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcmllcy5waG90by4wIiwgdmFsdWUud2l0aChcLnBob3RvLCBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycyhwcml2YXRlQ2hhdHM6IHRydWUsIGdyb3VwQ2hhdHM6IGZhbHNlLCBjaGFubmVsczogdHJ1ZSwgZmlsZVNpemU6IDIyMikpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcmllcy52aWRlby4xIiwgdmFsdWUud2l0aChcLnZpZGVvLCBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycyhwcml2YXRlQ2hhdHM6IGZhbHNlLCBncm91cENoYXRzOiBmYWxzZSwgY2hhbm5lbHM6IHRydWUsIGZpbGVTaXplOiBuaWwpKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3JpZXMuZmlsZXMuMiIsIHZhbHVlLndpdGgoXC5maWxlcywgQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogdHJ1ZSwgY2hhbm5lbHM6IGZhbHNlLCBmaWxlU2l6ZTogMTExKSksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogQXV0b21hdGljTWVkaWFEb3dubG9hZFNldHRpbmdzID0gQXV0b21hdGljTWVkaWFEb3dubG9hZFNldHRpbmdzKGNhdGVnb3JpZXM6IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yaWVzKHBob3RvOiBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycyhwcml2YXRlQ2hhdHM6IGZhbHNlLCBncm91cENoYXRzOiB0cnVlLCBjaGFubmVsczogZmFsc2UsIGZpbGVTaXplOiAxMTEpLCB2aWRlbzogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiB0cnVlLCBncm91cENoYXRzOiBmYWxzZSwgY2hhbm5lbHM6IHRydWUsIGZpbGVTaXplOiAyMjIpLCBmaWxlczogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogZmFsc2UsIGNoYW5uZWxzOiB0cnVlLCBmaWxlU2l6ZTogbmlsKSksIGF1dG9tYXRpY0Rvd25sb2FkOiBmYWxzZSwgZG93bmxvYWRGb2xkZXI6ICIvT2xkIiwgYXV0b21hdGljU2F2ZURvd25sb2FkZWRGaWxlczogdHJ1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvbWF0aWNNZWRpYURvd25sb2FkU2V0dGluZ3MiLCB2YWx1ZSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZFNldHRpbmdzLmNhdGVnb3JpZXMuMCIsIHZhbHVlLndpdGgoXC5jYXRlZ29yaWVzLCBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcmllcyhwaG90bzogQXV0b21hdGljTWVkaWFEb3dubG9hZENhdGVnb3J5UGVlcnMocHJpdmF0ZUNoYXRzOiBmYWxzZSwgZ3JvdXBDaGF0czogZmFsc2UsIGNoYW5uZWxzOiB0cnVlLCBmaWxlU2l6ZTogbmlsKSwgdmlkZW86IEF1dG9tYXRpY01lZGlhRG93bmxvYWRDYXRlZ29yeVBlZXJzKHByaXZhdGVDaGF0czogZmFsc2UsIGdyb3VwQ2hhdHM6IHRydWUsIGNoYW5uZWxzOiBmYWxzZSwgZmlsZVNpemU6IDExMSksIGZpbGVzOiBBdXRvbWF0aWNNZWRpYURvd25sb2FkQ2F0ZWdvcnlQZWVycyhwcml2YXRlQ2hhdHM6IHRydWUsIGdyb3VwQ2hhdHM6IGZhbHNlLCBjaGFubmVsczogdHJ1ZSwgZmlsZVNpemU6IDIyMikpKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b21hdGljTWVkaWFEb3dubG9hZFNldHRpbmdzLmF1dG9tYXRpY0Rvd25sb2FkLjEiLCB2YWx1ZS53aXRoKFwuYXV0b21hdGljRG93bmxvYWQsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvbWF0aWNNZWRpYURvd25sb2FkU2V0dGluZ3MuZG93bmxvYWRGb2xkZXIuMiIsIHZhbHVlLndpdGgoXC5kb3dubG9hZEZvbGRlciwgIi9OZXciKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBBdXRvcGxheU1lZGlhUHJlZmVyZW5jZXMgPSBBdXRvcGxheU1lZGlhUHJlZmVyZW5jZXMoZ2lmczogZmFsc2UsIHZpZGVvczogdHJ1ZSwgc291bmRPbkhvdmVyOiBmYWxzZSwgcHJlbG9hZFZpZGVvczogdHJ1ZSwgbG9vcEFuaW1hdGVkU3RpY2tlcnM6IGZhbHNlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9wbGF5TWVkaWFQcmVmZXJlbmNlcyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvcGxheU1lZGlhUHJlZmVyZW5jZXMuZ2lmcy4wIiwgdmFsdWUud2l0aChcLmdpZnMsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvcGxheU1lZGlhUHJlZmVyZW5jZXMudmlkZW9zLjEiLCB2YWx1ZS53aXRoKFwudmlkZW9zLCBmYWxzZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkF1dG9wbGF5TWVkaWFQcmVmZXJlbmNlcy5zb3VuZE9uSG92ZXIuMiIsIHZhbHVlLndpdGgoXC5zb3VuZE9uSG92ZXIsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJBdXRvcGxheU1lZGlhUHJlZmVyZW5jZXMucHJlbG9hZFZpZGVvcy4zIiwgdmFsdWUud2l0aChcLnByZWxvYWRWaWRlb3MsIGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQXV0b3BsYXlNZWRpYVByZWZlcmVuY2VzLmxvb3BBbmltYXRlZFN0aWNrZXJzLjQiLCB2YWx1ZS53aXRoKFwubG9vcEFuaW1hdGVkU3RpY2tlcnMsIHRydWUpLCB2YWx1ZSkKICAgICAgICB9CiAgICAgICAgZG8gewogICAgICAgICAgICBsZXQgdmFsdWU6IEJhc2VBcHBsaWNhdGlvblNldHRpbmdzID0gQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MoaGFuZGxlSW5BcHBLZXlzOiB0cnVlLCBzaWRlYmFyOiBmYWxzZSwgc2hvd0NhbGxzVGFiOiBmYWxzZSwgc2hvd0NvbnRhY3RzVGFiOiB0cnVlLCBsYXRlc3RBcnRpY2xlczogZmFsc2UsIHByZWRpY3RFbW9qaTogZmFsc2UsIGJpZ0Vtb2ppOiB0cnVlLCBzdGF0dXNCYXI6IGZhbHNlLCB0cmFuc2xhdGVDaGF0czogdHJ1ZSwgZG9Ob3RUcmFuc2xhdGU6IFsiZGUiXSwgcGF5d2FsbDogLmluaXQodGltZXN0YW1wOiA3NywgY291bnQ6IDIpLCBsaXRlTW9kZTogbW9kZSg0MCksIGhpZ2hRdWFsaXR5U3RvcmllczogdHJ1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncy5zaG93Q2FsbHNUYWIuMCIsIHZhbHVlLndpdGgoXC5zaG93Q2FsbHNUYWIsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncy5zaG93Q29udGFjdHNUYWIuMSIsIHZhbHVlLndpdGgoXC5zaG93Q29udGFjdHNUYWIsIGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3Muc2lkZWJhci4yIiwgdmFsdWUud2l0aChcLnNpZGViYXIsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJCYXNlQXBwbGljYXRpb25TZXR0aW5ncy50cmFuc2xhdGVDaGF0cy4zIiwgdmFsdWUud2l0aChcLnRyYW5zbGF0ZUNoYXRzLCBmYWxzZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLnByZWRpY3RFbW9qaS40IiwgdmFsdWUud2l0aChcLnByZWRpY3RFbW9qaSwgdHJ1ZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLmJpZ0Vtb2ppLjUiLCB2YWx1ZS53aXRoKFwuYmlnRW1vamksIGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3Muc3RhdHVzQmFyLjYiLCB2YWx1ZS53aXRoKFwuc3RhdHVzQmFyLCB0cnVlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MuZG9Ob3RUcmFuc2xhdGUuNyIsIHZhbHVlLndpdGgoXC5kb05vdFRyYW5zbGF0ZSwgWyJmciJdKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MucGF5d2FsbC44IiwgdmFsdWUud2l0aChcLnBheXdhbGwsIG5pbCksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLnBheXdhbGwuOSIsIHZhbHVlLndpdGgoXC5wYXl3YWxsLCAuaW5pdCh0aW1lc3RhbXA6IDUsIGNvdW50OiA5KSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkJhc2VBcHBsaWNhdGlvblNldHRpbmdzLmhpZ2hRdWFsaXR5U3Rvcmllcy4xMCIsIHZhbHVlLndpdGgoXC5oaWdoUXVhbGl0eVN0b3JpZXMsIGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiQmFzZUFwcGxpY2F0aW9uU2V0dGluZ3MubGl0ZU1vZGUuMTEiLCB2YWx1ZS51cGRhdGVMaXRlTW9kZSB7IF8gaW4gbW9kZSgxNTApIH0sIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogQ2hhdExpc3RGb2xkZXJzU2V0dGluZ3MgPSBDaGF0TGlzdEZvbGRlcnNTZXR0aW5ncyhzaWRlYmFyOiB0cnVlLCBpbnRlcmFjdGVkOiB0cnVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkNoYXRMaXN0Rm9sZGVyc1NldHRpbmdzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkNoYXRMaXN0Rm9sZGVyc1NldHRpbmdzLnNpZGViYXIuMCIsIHZhbHVlLndpdGgoXC5zaWRlYmFyLCBmYWxzZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkNoYXRMaXN0Rm9sZGVyc1NldHRpbmdzLmludGVyYWN0ZWQuMSIsIHZhbHVlLndpdGgoXC5pbnRlcmFjdGVkLCBmYWxzZSksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogRG9ja1NldHRpbmdzID0gRG9ja1NldHRpbmdzKGljb25TZWxlY3RlZDogIm9sZCIpCiAgICAgICAgICAgIHRyeSBjaGVjaygiRG9ja1NldHRpbmdzIiwgdmFsdWUsIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkRvY2tTZXR0aW5ncy5pY29uU2VsZWN0ZWQuMCIsIHZhbHVlLndpdGgoXC5pY29uU2VsZWN0ZWQsICJuZXciKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiRG9ja1NldHRpbmdzLmljb25TZWxlY3RlZC4xIiwgdmFsdWUud2l0aChcLmljb25TZWxlY3RlZCwgbmlsKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzID0gSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncyhlbmFibGVkOiBmYWxzZSwgcGxheVNvdW5kczogZmFsc2UsIHRvbmU6IC5idW5kbGVkQ2xhc3NpYyhpZDogMyksIGRpc3BsYXlQcmV2aWV3czogZmFsc2UsIG11dGVVbnRpbDogOSwgdG90YWxVbnJlYWRDb3VudERpc3BsYXlTdHlsZTogLmZpbHRlcmVkLCB0b3RhbFVucmVhZENvdW50RGlzcGxheUNhdGVnb3J5OiAubWVzc2FnZXMsIHRvdGFsVW5yZWFkQ291bnRJbmNsdWRlVGFnczogWy5ncm91cF0sIG5vdGlmeUFsbEFjY291bnRzOiBmYWxzZSwgc2hvd05vdGlmaWNhdGlvbnNPdXRPZkZvY3VzOiBmYWxzZSwgYmFkZ2VFbmFibGVkOiBmYWxzZSwgcmVxdWVzdFVzZXJBdHRlbnRpb246IHRydWUsIGRlcHJlY2F0ZWROb3RpY2U6IDEyKQogICAgICAgICAgICB0cnkgY2hlY2soIkluQXBwTm90aWZpY2F0aW9uU2V0dGluZ3MiLCB2YWx1ZSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncy5lbmFibGVkLjAiLCB2YWx1ZS53aXRoKFwuZW5hYmxlZCwgdHJ1ZSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkluQXBwTm90aWZpY2F0aW9uU2V0dGluZ3MudG9uZS4xIiwgdmFsdWUud2l0aChcLnRvbmUsIC5jbG91ZChmaWxlSWQ6IDgpKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncy5kaXNwbGF5UHJldmlld3MuMiIsIHZhbHVlLndpdGgoXC5kaXNwbGF5UHJldmlld3MsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLm11dGVVbnRpbC4zIiwgdmFsdWUud2l0aChcLm11dGVVbnRpbCwgLTQpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLnRvdGFsVW5yZWFkQ291bnREaXNwbGF5Q2F0ZWdvcnkuNCIsIHZhbHVlLndpdGgoXC50b3RhbFVucmVhZENvdW50RGlzcGxheUNhdGVnb3J5LCAuY2hhdHMpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLm5vdGlmeUFsbEFjY291bnRzLjUiLCB2YWx1ZS53aXRoKFwubm90aWZ5QWxsQWNjb3VudHMsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLnRvdGFsVW5yZWFkQ291bnRJbmNsdWRlVGFncy42IiwgdmFsdWUud2l0aChcLnRvdGFsVW5yZWFkQ291bnRJbmNsdWRlVGFncywgWy5jaGFubmVsXSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIkluQXBwTm90aWZpY2F0aW9uU2V0dGluZ3Muc2hvd05vdGlmaWNhdGlvbnNPdXRPZkZvY3VzLjciLCB2YWx1ZS53aXRoKFwuc2hvd05vdGlmaWNhdGlvbnNPdXRPZkZvY3VzLCB0cnVlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncy5iYWRnZUVuYWJsZWQuOCIsIHZhbHVlLndpdGgoXC5iYWRnZUVuYWJsZWQsIHRydWUpLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbkFwcE5vdGlmaWNhdGlvblNldHRpbmdzLnJlcXVlc3RVc2VyQXR0ZW50aW9uLjkiLCB2YWx1ZS53aXRoKFwucmVxdWVzdFVzZXJBdHRlbnRpb24sIGZhbHNlKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiSW5BcHBOb3RpZmljYXRpb25TZXR0aW5ncy5kZXByZWNhdGVkTm90aWNlLjEwIiwgdmFsdWUud2l0aChcLmRlcHJlY2F0ZWROb3RpY2UsIG5pbCksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogSW5zdGFudFZpZXdBcHBlYXJhbmNlID0gSW5zdGFudFZpZXdBcHBlYXJhbmNlKGZvbnRTZXJpZjogdHJ1ZSwgc3RhdGU6IFtNZWRpYUlkKG5hbWVzcGFjZTogMSwgaWQ6IDIpOiBJVlJlYWRTdGF0ZShibG9ja0lkOiAzLCBibG9ja09mZnNldDogNCldKQogICAgICAgICAgICB0cnkgY2hlY2soIkluc3RhbnRWaWV3QXBwZWFyYW5jZSIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJJbnN0YW50Vmlld0FwcGVhcmFuY2UuZm9udFNlcmlmLjAiLCB2YWx1ZS53aXRoKFwuZm9udFNlcmlmLCBmYWxzZSksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogUGFzc2NvZGVTZXR0aW5ncyA9IFBhc3Njb2RlU2V0dGluZ3ModGltZW91dDogNjApCiAgICAgICAgICAgIHRyeSBjaGVjaygiUGFzc2NvZGVTZXR0aW5ncyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJQYXNzY29kZVNldHRpbmdzLnRpbWVvdXQuMCIsIHZhbHVlLndpdGgoXC50aW1lb3V0LCAtMSksIHZhbHVlKQogICAgICAgICAgICB0cnkgY2hlY2soIlBhc3Njb2RlU2V0dGluZ3MudGltZW91dC4xIiwgdmFsdWUud2l0aChcLnRpbWVvdXQsIG5pbCksIHZhbHVlKQogICAgICAgIH0KICAgICAgICBkbyB7CiAgICAgICAgICAgIGxldCB2YWx1ZTogU3RpY2tlclNldHRpbmdzID0gU3RpY2tlclNldHRpbmdzKGVtb2ppU3RpY2tlclN1Z2dlc3Rpb25Nb2RlOiAuaW5zdGFsbGVkLCB0cmVuZGluZ0Nsb3NlZE9uOiA2LCBkeW5hbWljUGFja09yZGVyOiBmYWxzZSkKICAgICAgICAgICAgdHJ5IGNoZWNrKCJTdGlja2VyU2V0dGluZ3MiLCB2YWx1ZSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiU3RpY2tlclNldHRpbmdzLmVtb2ppU3RpY2tlclN1Z2dlc3Rpb25Nb2RlLjAiLCB2YWx1ZS53aXRoKFwuZW1vamlTdGlja2VyU3VnZ2VzdGlvbk1vZGUsIC5ub25lKSwgdmFsdWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiU3RpY2tlclNldHRpbmdzLmR5bmFtaWNQYWNrT3JkZXIuMSIsIHZhbHVlLndpdGgoXC5keW5hbWljUGFja09yZGVyLCB0cnVlKSwgdmFsdWUpCiAgICAgICAgfQogICAgICAgIGRvIHsKICAgICAgICAgICAgbGV0IHZhbHVlOiBTb21lQWNjb3VudFNldHRpbmdzID0gU29tZUFjY291bnRTZXR0aW5ncyhsYXN0Q2hhdFJlaW5kZXhUaW1lOiAxLCBhcHBWZXJzaW9uOiAiMiIsIGZvY3VzSW50ZW50U3RhdHVzRmFsbGJhY2s6IDMsIGZvY3VzSW50ZW50U3RhdHVzQWN0aXZlOiA0LCBmb2N1c0ludGVudFN0YXR1c0VuYWJsZWQ6IHRydWUpCiAgICAgICAgICAgIHRyeSBjaGVjaygiU29tZUFjY291bnRTZXR0aW5ncyIsIHZhbHVlLCB2YWx1ZSkKICAgICAgICB9CiAgICAgICAgcHJpbnQoIlJFQ09SRFMiLCBjb3VudCkKICAgIH0KfQo= | base64 -d > $T
+            swift test --package-path $P --scratch-path .build/p $F --filter OldRecordsTests/ > one.log 2>&1; r=$?
+            echo "FACT RECORDS $k exit=$r $(grep -aE '^RECORDS|Executed [1-9]' one.log | sort -u | tr '\n' ' ') functions=$(grep -rhoE 'func (withUpdated|updateLiteMode)' $P/Sources | wc -l)"
+            [ $r = 0 ] || { grep -aE "error:" one.log | cut -c1-400 | head -30 | sed 's/^/FACT    /'; bad=1; }
+          done
+          ls /tmp/old-records | wc -l | sed 's/^/FACT files /'; exit ${bad:-0}
