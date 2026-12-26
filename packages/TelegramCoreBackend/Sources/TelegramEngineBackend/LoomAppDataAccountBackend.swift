@@ -1878,7 +1878,7 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
                 _ = engine.notices.dismissServerProvidedSuggestion(suggestion: suggestion.id).startStandalone()
             } else if Value.string(inputNotice) == "systemDeprecated", let manager = hooks.accountManager {
                 let until = Int32(clamping: Int(Date().timeIntervalSince1970) + 31 * 86400)
-                _ = updateInAppNotificationSettingsInteractively(accountManager: manager) { $0.withUpdatedDeprecatedNotice(until) }.startStandalone()
+                _ = updateInAppNotificationSettingsInteractively(accountManager: manager) { $0.with(\.deprecatedNotice, until) }.startStandalone()
             }
         case .reviewSession(let inputId, let inputAccept):
             guard let id = Int64(inputId), id != 0 else { return }
@@ -1960,7 +1960,7 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
         case .refreshMemberStories(let inputSession, let inputPeerIds): memberLists[inputSession]?.refresh((inputPeerIds).compactMap(peerId))
         case .removeMember(let inputSession, let inputPeerId, let inputFailed): if let id = peerId(inputPeerId) { memberLists[inputSession]?.remove(id, { call.send(inputFailed, []) }) }
         case .setArticleSerif(let serif):
-            _ = updateInstantViewAppearanceSettingsInteractively(postbox: engine.account.postbox) { $0.withUpdatedFontSerif(serif) }.startStandalone()
+            _ = updateInstantViewAppearanceSettingsInteractively(postbox: engine.account.postbox) { $0.with(\.fontSerif, serif) }.startStandalone()
         case .setGroupTitle(let session, _, _), .joinGroupAs(let session, _), .setGroupComments(let session, _), .recordGroup(let session, _, _, _), .muteNewMembers(let session, _), .setInputMode(let session, _), .setNoiseSuppression(let session, _), .setGroupCaptions(let session, _), .resetGroupLink(let session):
             guard let active = activeCalls[session] else { return }
             switch requestAction.fields {
@@ -2039,20 +2039,20 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
         case .setUsername(let inputName): _ = engine.peers.updateAddressName(domain: .account, name: (inputName ?? "")).startStandalone()
         case .setStickerSuggestion(let inputMode):
             guard let mode = Self.suggestionModes[inputMode] else { return }
-            _ = updateStickerSettingsInteractively(postbox: engine.account.postbox) { $0.withUpdatedEmojiStickerSuggestionMode(mode) }.startStandalone()
+            _ = updateStickerSettingsInteractively(postbox: engine.account.postbox) { $0.with(\.emojiStickerSuggestionMode, mode) }.startStandalone()
         case .setStickerLoop(let inputEnabled):
-            _ = updateAutoplayMediaSettingsInteractively(postbox: engine.account.postbox) { $0.withUpdatedLoopAnimatedStickers(inputEnabled) }.startStandalone()
+            _ = updateAutoplayMediaSettingsInteractively(postbox: engine.account.postbox) { $0.with(\.loopAnimatedStickers, inputEnabled) }.startStandalone()
         case .setPasscodeTimeout(let seconds):
             guard let accountManager = hooks.accountManager else { return }
-            _ = updatePasscodeSettings(accountManager, { $0.withUpdatedTimeout(seconds < 0 ? nil : Int32(seconds)) }).start()
+            _ = updatePasscodeSettings(accountManager, { $0.with(\.timeout, seconds < 0 ? nil : Int32(seconds)) }).start()
         case .setPasscodeTouchId(let inputOn):
             guard let accountManager = hooks.accountManager else { return }
-            _ = updateAdditionalSettingsInteractively(accountManager: accountManager, { $0.withUpdatedTouchId(inputOn) }).start()
+            _ = updateAdditionalSettingsInteractively(accountManager: accountManager, { $0.with(\.useTouchId, inputOn) }).start()
         case .resetNetworkUsage:
             networkUsageResets += 1
             networkUsageRevision.set(networkUsageResets)
         case .togglePackOrder:
-            _ = updateStickerSettingsInteractively(postbox: engine.account.postbox) { $0.withUpdatedDynamicPackOrder(!$0.dynamicPackOrder) }.startStandalone()
+            _ = updateStickerSettingsInteractively(postbox: engine.account.postbox) { $0.with(\.dynamicPackOrder, !$0.dynamicPackOrder) }.startStandalone()
         case .pageDialogs(let inputDirection): hooks.dialogs(call)?.page(inputDirection == "top")
         case .movePinned(let from, let to):
             guard let window = hooks.dialogs(call), let move = window.move(from, to) else { return }
@@ -2088,27 +2088,27 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
         case .toggleTranslation, .toggleIgnoredLanguage:
             guard let manager = hooks.accountManager else { return }
             _ = updateBaseAppSettingsInteractively(accountManager: manager) { settings in
-                if action == .toggleTranslation { return settings.withUpdatedTranslateChannels(!settings.translateChats) }
+                if action == .toggleTranslation { return settings.with(\.translateChats, !settings.translateChats) }
                 var ignored = settings.doNotTranslate
                 if case let .toggleIgnoredLanguage(code) = requestAction.fields, !ignored.insert(code).inserted { ignored.remove(code) }
-                return settings.withUpdatedDoNotTranslate(ignored)
+                return settings.with(\.doNotTranslate, ignored)
             }.startStandalone()
         case .setPreload(let inputOn):
-            _ = updateAutoplayMediaSettingsInteractively(postbox: engine.account.postbox) { $0.withUpdatedAutoplayPreloadVideos(inputOn) }.startStandalone()
+            _ = updateAutoplayMediaSettingsInteractively(postbox: engine.account.postbox) { $0.with(\.preloadVideos, inputOn) }.startStandalone()
         case .toggleDownload(let kind, _), .setDownloadSize(let kind, _):
             _ = updateMediaDownloadSettingsInteractively(postbox: engine.account.postbox) { settings in
                 let categories = settings.categories, previous = categories.loomCategory(kind), value: AutomaticMediaDownloadCategoryPeers
                 switch requestAction.fields {
-                case .toggleDownload(_, "privateChats"): value = previous.withUpdatedPrivateChats(!previous.privateChats)
-                case .toggleDownload(_, "groupChats"): value = previous.withUpdatedGroupChats(!previous.groupChats)
-                case .toggleDownload(_, "channels"): value = previous.withUpdatedChannels(!previous.channels)
-                case .setDownloadSize(_, let bytes): value = previous.withUpdatedSizeLimit(Int32(clamping: bytes))
+                case .toggleDownload(_, "privateChats"): value = previous.with(\.privateChats, !previous.privateChats)
+                case .toggleDownload(_, "groupChats"): value = previous.with(\.groupChats, !previous.groupChats)
+                case .toggleDownload(_, "channels"): value = previous.with(\.channels, !previous.channels)
+                case .setDownloadSize(_, let bytes): value = previous.with(\.fileSize, Int32(clamping: bytes))
                 default: return settings
                 }
                 switch kind {
-                case "video": return settings.withUpdatedCategories(categories.withUpdatedVideo(value))
-                case "file": return settings.withUpdatedCategories(categories.withUpdatedFiles(value))
-                case "photo": return settings.withUpdatedCategories(categories.withUpdatedPhoto(value))
+                case "video": return settings.with(\.categories, categories.with(\.video, value))
+                case "file": return settings.with(\.categories, categories.with(\.files, value))
+                case "photo": return settings.with(\.categories, categories.with(\.photo, value))
                 default: return settings
                 }
             }.startStandalone()

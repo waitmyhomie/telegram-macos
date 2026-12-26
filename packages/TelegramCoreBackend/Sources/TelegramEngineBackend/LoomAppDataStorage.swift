@@ -60,15 +60,15 @@ extension LoomAppDataAccountBackend {
         switch requestAction.fields {
         case .refreshDataStorageUsage: refreshDataStorageUsage()
         case .setAutoDownload(let on):
-            _ = updateMediaDownloadSettingsInteractively(postbox: engine.account.postbox) { $0.withUpdatedAutomaticDownload(on) }.startStandalone()
+            _ = updateMediaDownloadSettingsInteractively(postbox: engine.account.postbox) { $0.with(\.automaticDownload, on) }.startStandalone()
         case .resetAutoDownload:
             _ = updateMediaDownloadSettingsInteractively(postbox: engine.account.postbox) { $0.withDefaultAutomaticDownload() }.startStandalone()
         case .setDownloadFolder(let path):
-            _ = updateMediaDownloadSettingsInteractively(postbox: engine.account.postbox) { $0.withUpdatedDownloadFolder(path) }.startStandalone()
+            _ = updateMediaDownloadSettingsInteractively(postbox: engine.account.postbox) { $0.with(\.downloadFolder, path) }.startStandalone()
         case .setAutoplayGifs(let on):
-            _ = updateAutoplayMediaSettingsInteractively(postbox: engine.account.postbox) { $0.withUpdatedAutoplayGifs(on) }.startStandalone()
+            _ = updateAutoplayMediaSettingsInteractively(postbox: engine.account.postbox) { $0.with(\.gifs, on) }.startStandalone()
         case .setAutoplayVideos(let on):
-            _ = updateAutoplayMediaSettingsInteractively(postbox: engine.account.postbox) { $0.withUpdatedAutoplayVideos(on) }.startStandalone()
+            _ = updateAutoplayMediaSettingsInteractively(postbox: engine.account.postbox) { $0.with(\.videos, on) }.startStandalone()
         default: break
         }
     }
