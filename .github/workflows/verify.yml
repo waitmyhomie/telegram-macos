@@ -78,26 +78,34 @@ jobs:
             D:/t/core-xprojects/calls/build/x64/SHA256SUMS
             D:/t/core-xprojects/calls/build/x64/stamp
       - name: The app from nothing
+        id: cold
         run: cd /d/t && python -Bu .github/screen.py cold
       - if: always()
         run: df -h /c /d | sed 's/^/FACT /'
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: cold, path: D:/logs}
-      - name: One screen, only-app
-        run: cd /d/t && python -Bu .github/screen.py only
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: only, path: D:/logs}
-      - name: Copies by themselves
-        run: cd /d/t && python -Bu .github/screen.py copies
       - name: A changed interface
+        if: success() || steps.cold.outcome == 'success'
         run: cd /d/t && python -Bu .github/screen.py interface
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: checks, path: D:/logs}
+        with: {name: interface, path: D:/logs}
+      - name: Packages of the helpers
+        if: success() || steps.cold.outcome == 'success'
+        run: cd /d/t && python -Bu .github/screen.py helpers
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: helpers, path: D:/logs}
+      - name: Without a trace
+        if: success() || steps.cold.outcome == 'success'
+        run: cd /d/t && python -Bu .github/screen.py plain
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: plain, path: D:/logs}
       - name: One screen, full build.py
-        timeout-minutes: 75
+        if: steps.cold.outcome == 'success'
+        timeout-minutes: 90
         run: cd /d/t && python -Bu .github/screen.py full
       - uses: actions/upload-artifact@v4
         if: always()

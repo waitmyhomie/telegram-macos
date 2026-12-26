@@ -5,7 +5,6 @@ import statistics
 import subprocess
 import sys
 import time
-from functools import partial
 from pathlib import Path
 
 sys.path[:0] = [str(Path(".github").resolve()), str(Path("packages/TelegramHost").resolve())]
@@ -105,44 +104,53 @@ def loop(mode, *flags):
     measure(f"{mode}-undo", *flags, marker=[])
 
 
-def copies():
-    import filecmp
-    import shutil
-    write(builder, source)
-    import build as script
-    output, engine = next(Path("D:/b/out/Products").glob("Debug-*/Telegram.exe")).parent, Path("D:/e").resolve()
-    copy, tree = shutil.copy2, shutil.copytree
-    counted = []
+def report(name, values):
+    print("FACT", name, "median", round(statistics.median(values), 1), "range", round(min(values), 1), round(max(values), 1), flush=True)
 
-    def changed(shallow, src, dst, **options):
-        target = Path(dst) / Path(src).name if Path(dst).is_dir() else Path(dst)
-        if target.is_file() and filecmp.cmp(src, target, shallow=shallow):
-            return str(target)
-        return always(src, target, **options)
 
-    def always(src, dst, **options):
-        counted.append(Path(src).stat().st_size)
-        return copy(src, dst, **options)
+def helpers():
+    linked = host / "linked.py"
+    versions = {"stock": (source, committed(linked))}
+    for name in ("together", "quiet"):
+        versions[name] = tuple((Path(".github/variants") / name / file).read_text(encoding="utf8") for file in ("build.txt", "linked.txt"))
+        assert versions[name][0].count(product) == 1
+    times = {}
 
-    parts = {
-        "helpers": lambda: script.place_helpers(output, Path("D:/b/helpers")),
-        "resources": lambda: [script.place(file, output) for file in script.files(engine)] and script.copy_plane(output),
-        "strings": lambda: script.copy_data(script.ROOT, "Telegram-Mac/en.lproj/*", output),
-    }
-    found = {}
-    for i in range(6):
-        for name, function in dict(always=always, bytes=partial(changed, False), stat=partial(changed, True)).items():
-            shutil.copy2, shutil.copytree = function, partial(tree, copy_function=function)
-            for part, action in parts.items():
-                filecmp.clear_cache()
-                counted.clear()
-                start = time.perf_counter()
-                action()
-                found.setdefault(f"{part} {name}", []).append((time.perf_counter() - start, len(counted), sum(counted)))
-    (logs / "copies.json").write_text(json.dumps(found))
-    for name, runs in found.items():
-        values = [one[0] for one in runs[1:]]
-        print("FACT copy", name, "median", round(statistics.median(values), 2), "range", round(min(values), 2), round(max(values), 2), "files", runs[-1][1], "bytes", runs[-1][2])
+    def once(name, label):
+        global source
+        source = versions[name][0]
+        write(linked, versions[name][1])
+        result = measure(f"helpers-{name}-{label}", "--only-app", marker=[])
+        assert label.startswith("warm") or not result["files"]
+        return result
+
+    try:
+        once("stock", "warm")
+        for i in range(3):
+            for name in ("stock", "together"):
+                times.setdefault(name, []).append(once(name, str(i)))
+        for i in range(2):
+            once("quiet", f"warm{i}")
+        for i in range(3):
+            times.setdefault("quiet", []).append(once("quiet", str(i)))
+    finally:
+        once("stock", "warm-after")
+    for name, results in times.items():
+        for part in ("seconds", "pre", "swift", "post"):
+            report(f"helpers {name} {part}", [one[part] for one in results])
+
+
+def plain():
+    build("plain-warm", "--only-app", trace=False)
+    times, marker = {"control": [], "edit": []}, []
+    for i in range(3):
+        times["control"].append(build(f"plain-control{i}", "--only-app", trace=False, marker=marker)[0])
+        marker = [f"WindowsSettingsPlain{i}"]
+        write(screen, original.replace(anchor, anchor + f'\n        print("ScreenEditProbe{marker[0]}")'))
+        times["edit"].append(build(f"plain-edit{i}", "--only-app", trace=False, marker=marker)[0])
+    write(screen, original)
+    for kind, values in times.items():
+        report(f"plain {kind}", values)
 
 
 def interface():
@@ -163,5 +171,5 @@ def interface():
         write(screen, original)
 
 
-stages = dict(cold=cold, only=lambda: loop("only", "--only-app"), copies=copies, interface=interface, full=lambda: loop("full"))
+stages = dict(cold=cold, only=lambda: loop("only", "--only-app"), interface=interface, helpers=helpers, plain=plain, full=lambda: loop("full"))
 stages[sys.argv[1]]()
