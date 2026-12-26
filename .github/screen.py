@@ -59,7 +59,22 @@ def measure(label, only, marker=None):
 metadata = dict(platform=platform.platform(), cpu=platform.processor(), cores=os.cpu_count(), image=os.getenv("ImageVersion"), swift=subprocess.check_output(["swift", "--version"], text=True), hardware=subprocess.check_output(["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor).Name; (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"], text=True))
 (logs / "machine.json").write_text(json.dumps(metadata))
 build("cold")
-for mode, only in [("full", False), ("only", True)]:
+for mode, only in [("full", False), ("only", True), ("reuse", False), ("reuseOnly", True)]:
+    if mode == "reuse":
+        source = source.replace("import argparse", "import argparse\nimport filecmp")
+        source = source.replace("shutil.copy2", "copy_changed").replace("dirs_exist_ok=True", "dirs_exist_ok=True, copy_function=copy_changed").replace('{"dirs_exist_ok": True}', '{"dirs_exist_ok": True, "copy_function": copy_changed}')
+        source = source.replace("def copy_swift_runtime(output):", """
+def copy_changed(src, dst):
+    target = Path(dst)
+    if target.is_dir():
+        target = target / Path(src).name
+    if target.is_file() and filecmp.cmp(src, target, shallow=False):
+        return str(target)
+    return shutil.copy2(src, target)
+
+
+def copy_swift_runtime(output):""")
+        compile(source, str(builder), "exec")
     for i in range(4):
         if not measure(f"{mode}-warm{i}", only)["files"]:
             break
