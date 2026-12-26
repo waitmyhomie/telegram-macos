@@ -326,12 +326,6 @@ final class SamplePluginTests: PluginArchiveTestCase {
         XCTAssertEqual(page.surface.composer?.target?.id, "peer:0:7")
     }
 
-    private func waitFor(_ condition: () -> Bool) -> Bool {
-        let deadline = Date(timeIntervalSinceNow: 5)
-        while !condition(), Date() < deadline { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05)) }
-        return condition()
-    }
-
     func testRemindersWidgetDoneCancelsTheScheduledNotification() throws {
         let folder = pluginSamplesDirectory().appendingPathComponent("reminders", isDirectory: true)
         let package = try LoomPluginPackage(files: LoomPluginPackage.readFiles(folder))
