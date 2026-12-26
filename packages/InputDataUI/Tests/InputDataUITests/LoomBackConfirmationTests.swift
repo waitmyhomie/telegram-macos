@@ -56,7 +56,7 @@ final class LoomBackConfirmationTests: XCTestCase {
             XCTAssertEqual(navigation.stack.count, pushed ? 2 : 1)
             if action == "escape" {
                 if layer { window.sendEvent(escape) }
-                else { panel.sendEvent(escape) }
+                else { panel.sendEvent(UITestBootstrap.event(.keyDown, in: panel, key: .Escape)) }
             } else {
                 let chrome = modal.rootView.loomView
                 if pushed && layer {
