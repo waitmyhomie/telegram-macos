@@ -96,7 +96,7 @@ final class VideoChatWiringTests: WiringTestCase {
 
         hooks.currentCall = { _ in CallSessionInternalId() }
         GroupCallScreenUIHooks.install(hooks)
-        context.hooks.joinConference(info, .link(slug: "team"))
+        _ = context.sharedContext.callHost.joinConference(context, info, .link(slug: "team")).startStandalone()
         waitUntil("The question for the call of the link") { questions == [nil] }
     }
 }
