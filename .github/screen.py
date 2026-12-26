@@ -1,3 +1,6 @@
+from trace_screen import summarize
+import os
+import platform
 import json
 import statistics
 import subprocess
@@ -16,19 +19,18 @@ assert original.count(anchor) == 1
 source = builder.read_text(encoding="utf8")
 product = '["--product", "Telegram"]'
 assert source.count(product) == 1
-times = {"control": [], "edit": []}
 
 
-def build(label, marker=None):
+def build(label, marker=None, only=False):
     trace = logs / (label + ".json")
     log = logs / (label + ".log")
     flags = ["--product", "Telegram", "--experimental-task-backtraces", "--experimental-trace-events-file", trace.as_posix()]
     builder.write_text(source.replace(product, repr(flags)), encoding="utf8")
     print("Starting", label)
-    start = time.monotonic()
+    start = time.perf_counter()
     with log.open("wb") as stream:
-        result = subprocess.run([sys.executable, "-B", ".github/audit_build.py", builder, "--engine", "D:/e", "--scratch", "D:/b"], stdout=stream, stderr=subprocess.STDOUT)
-    elapsed = time.monotonic() - start
+        result = subprocess.run([sys.executable, "-B", ".github/audit_build.py", builder, "--engine", "D:/e", "--scratch", "D:/b", *(["--only-app"] if only else [])], stdout=stream, stderr=subprocess.STDOUT)
+    elapsed = time.perf_counter() - start
     (logs / "current.audit").replace(logs / (label + ".audit"))
     lines = log.read_text(encoding="utf8", errors="replace").splitlines()
     if result.returncode:
@@ -39,19 +41,43 @@ def build(label, marker=None):
     if marker:
         assert marker.encode() in exe.read_bytes(), label
     print(label, elapsed, trace.stat().st_size)
-    return elapsed
+    return elapsed, start
 
 
+def measure(label, only, marker=None):
+    elapsed, start = build(label, marker, only)
+    result = summarize(logs / (label + ".json"))
+    events = json.loads((logs / (label + ".audit")).read_text())
+    main, = [e for e in events if "--experimental-task-backtraces" in e.get("command", [])]
+    copies = [e for e in events if "copy" in e]
+    result.update(seconds=elapsed, pre=main["start"] - start, swift=main["end"] - main["start"], post=start + elapsed - main["end"], copies=len(copies), bytes=sum(e["size"] for e in copies), copy_seconds=sum(e["end"] - e["start"] for e in copies))
+    (logs / (label + ".summary")).write_text(json.dumps(result))
+    print(label, len(result["files"]), result["modules"][:10], result["links"], result["copies"], result["copy_seconds"])
+    return result
+
+
+metadata = dict(platform=platform.platform(), cpu=platform.processor(), cores=os.cpu_count(), image=os.getenv("ImageVersion"), swift=subprocess.check_output(["swift", "--version"], text=True), hardware=subprocess.check_output(["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor).Name; (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"], text=True))
+(logs / "machine.json").write_text(json.dumps(metadata))
 build("cold")
-build("warm")
-for i in range(3):
-    times["control"].append(build(f"control{i}"))
-    marker = f"ScreenEditProbeWindowsSettingsAvatar{i}"
-    screen.write_text(original.replace(anchor, anchor + f'\n        print("{marker}")'), encoding="utf8")
-    times["edit"].append(build(f"edit{i}", marker))
-for kind, values in times.items():
-    print(kind, statistics.median(values), min(values), max(values))
-(logs / "times.json").write_text(json.dumps(times))
+for mode, only in [("full", False), ("only", True)]:
+    for i in range(4):
+        if not measure(f"{mode}-warm{i}", only)["files"]:
+            break
+    else:
+        raise RuntimeError("No stable warm build")
+    times = {"control": [], "edit": []}
+    for i in range(3):
+        control = measure(f"{mode}-control{i}", only)
+        assert not control["files"], "Unexpected control compilation"
+        times["control"].append(control["seconds"])
+        marker = f"ScreenEditProbeWindowsSettingsAvatar{mode}{i}"
+        screen.write_text(original.replace(anchor, anchor + f'\n        print("{marker}")'), encoding="utf8")
+        edit = measure(f"{mode}-edit{i}", only, marker)
+        assert ("SettingsUI", screen.name) in edit["files"]
+        times["edit"].append(edit["seconds"])
+    for kind, values in times.items():
+        print(mode, kind, statistics.median(values), min(values), max(values))
+    (logs / (mode + "-times.json")).write_text(json.dumps(times))
 consumer = host / "Sources/TelegramStart/StartApp.swift"
 with consumer.open("a", encoding="utf8") as file:
     file.write("\nprivate func checkScreenDependency() -> Int { screenDependencyProbe() }\n")
