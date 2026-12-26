@@ -1,0 +1,25 @@
+name: Where is plutil
+on:
+  push:
+    branches: [story3882-plutil]
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ runner.os == 'Windows' && 'OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1' || '' }}
+      - run: |
+          if ! command -v swift && [ "$RUNNER_OS" = Windows ]; then
+            S="$(cygpath "$LOCALAPPDATA")/Programs/Swift"
+            for d in "$S"/Toolchains/*/usr/bin "$S"/Runtimes/*/usr/bin; do export PATH="$d:$PATH"; done
+          fi
+          echo "FACT swift $(command -v swift)"; echo "FACT plutil on path: $(command -v plutil || echo none)"
+          find /usr /opt /c/Users/runneradmin/AppData/Local/Programs/Swift -iname "plutil*" 2>/dev/null | sed "s/^/FACT found /" || true
