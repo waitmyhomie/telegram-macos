@@ -1,0 +1,78 @@
+name: Read the sample article
+on:
+  push:
+    branches: [instant-read-linux]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  read:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: linux-app, run-id: 51892866380, github-token: '${{ github.token }}' }
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y xvfb xauth xdotool openbox imagemagick libxkbcommon-x11-0 libxcb-xfixes0 libxcb-randr0 libasound2t64 libpulse0 libpipewire-0.3-0 tesseract-ocr
+          mkdir app shots fixtures
+          tar xf iv.tar.gz -C app
+          export LD_LIBRARY_PATH="$PWD/app:$PWD/app/lib:$(dirname "$(which swift)")/../lib/swift/linux:$LD_LIBRARY_PATH"
+          ldd app/Telegram | grep 'not found' || true
+          convert -size 640x360 gradient:skyblue-navy fixtures/photo.jpg
+          cat >run.sh <<'SH'
+          openbox &
+          sleep 2
+          shot() { sleep 3; import -window root shots/$1.png; xdotool getactivewindow getwindowname; tesseract shots/$1.png stdout 2>/dev/null | head -25; }
+          for mode in button; do
+            app/Telegram --root "$PWD/$mode" --sample "$PWD/fixtures" --day --size 1100x760 --open chat.screen --peer 7770002 >shots/$mode.log 2>&1 &
+            pid=$!
+            sleep 55
+            shot $mode-chat
+            win=$(xdotool search --onlyvisible --pid $pid | tail -1)
+            xdotool getwindowgeometry "$win"
+            y=657; if [ "$mode" = picture ]; then y=550; fi
+            xdotool mousemove --window "$win" 490 $y sleep 1 mousedown 1 sleep .15 mouseup 1
+            sleep 8; shot $mode-open
+            if [ "$mode" = button ]; then
+              win=$(xdotool getactivewindow)
+              xdotool getwindowgeometry "$win"
+              hit() { xdotool mousemove --sync "$1" "$2" sleep 1 mousedown 1 sleep .25 mouseup 1; }
+              hit 598 253
+              shot shelter
+              hit 586 224
+              shot story
+              xdotool key alt+Left
+              shot back
+              xdotool mousemove 680 440 click --repeat 80 --delay 70 4
+              shot top
+              hit 600 300
+              shot tide
+              xdotool keydown ctrl sleep .3 key f sleep .3 keyup ctrl
+              shot ctrlF
+              xdotool keydown ctrl sleep .3 key g sleep .3 keyup ctrl
+              shot ctrlG
+              xdotool keydown Super_L sleep .3 key f sleep .3 keyup Super_L
+              shot superF
+              xdotool keydown Super_L sleep .3 key g sleep .3 keyup Super_L
+              shot superG
+              xdotool type --delay 150 needle
+              shot first
+              for n in second third wrap; do xdotool key Return; shot $n; done
+              xdotool key shift+Return
+              shot previous
+              xdotool key Escape click --repeat 110 --delay 70 5
+              shot end
+            fi
+            kill "$pid" || true
+            sleep 2
+          done
+          SH
+          xvfb-run -a -s '-screen 0 1360x900x24' bash run.sh
+          for n in button-open; do tesseract shots/$n.png stdout --psm 11 2>/dev/null | grep -Ei 'shelter|compass|tide reading|Carry water|First light'; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux-read, path: shots }
