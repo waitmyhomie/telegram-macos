@@ -1,0 +1,28 @@
+name: Story baseline
+on:
+  push:
+    branches: [story3882-png]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, sparse-checkout: check }
+      - uses: actions/download-artifact@v4
+        with: { name: linux-app, run-id: 51896336953, github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxkbcommon-x11-0 imagemagick xvfb xauth mesa-vulkan-drivers
+          mkdir -p app check/media
+          tar xf iv.tar.gz -C app
+          export LD_LIBRARY_PATH="$PWD/app:$PWD/app/lib"
+          ldd app/Telegram | grep 'not found' || true
+          ls app | head -50; ldd app/ImageDecodeService | grep "not found" || true
+          cd check
+          convert -size 1200x800 gradient:skyblue-navy -depth 8 PNG24:media/photo.png
+          python3 run.py "$PWD/../app/Telegram"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux, path: check/shots }
