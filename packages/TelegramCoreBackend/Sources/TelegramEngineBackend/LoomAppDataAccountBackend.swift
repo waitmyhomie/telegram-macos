@@ -73,14 +73,8 @@ public struct LoomAppDataAccountHooks {
     public var chatThemes: (LoomCall) -> ChatThemes? = { _ in nil }
     public var moderation: (LoomCall) -> Moderation? = { _ in nil }
     public var composeRich: (LoomCall) -> Composition? = { _ in nil }
-    public var callEntry: (Message, [Message], Peer, String, [String]) -> Value = { _, _, _, _, _ in .null }
-    public var redial: (PeerId, MessageId, GroupCallInfo?) -> Signal<Void, String> = { _, _, _ in .fail("failed") }
-    public var newConference: (@escaping () -> Signal<EngineCreatedGroupCall, CreateConferenceCallError>) -> Void = { _ in Self.unset("newConference", nil) }
     public var recommendation: (EnginePeer, Int32?) -> Value = { _, _ in .null }
     public var copyPollText: (String, [MessageTextEntity]) -> Void = { _, _ in }
-    public var callIdentities: ([FoundPeer], Peer, Peer) -> Value = { _, _, _ in .null }
-    public var joinConference: (GroupCallInfo, InternalGroupCallReference) -> Void = { _, _ in Self.unset("joinConference", nil) }
-    public var callLogsDirectory: String?
     public var openMiniApp: (EnginePeer) -> Bool = { _ in false }
     public var sessionEnvironment: () -> Signal<LoomSessionEnvironment, NoError> = { .never() }
     public var renameDevice: (String, LoomCall) -> Void = { Self.unset("renameDevice", $1) }
@@ -237,7 +231,7 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
     var memberLists: [String: MemberList] = [:], boosterLists: [PeerId: ChannelBoostersContext] = [:], postForwards: [String: StoryStatsPublicForwardsContext] = [:]
     private var articles: [String: (String, Value, @escaping (Value) -> Void) -> () -> Void] = [:]
     var rooms: [String: Room] = [:], activeCalls: [String: ActiveCall] = [:], pollComposers: [String: PollComposer] = [:]
-    var storyEditors: [String: StoryEditor] = [:], callHistory: RecentCalls?
+    var storyEditors: [String: StoryEditor] = [:]
     private var commonGroups: [PeerId: GroupsInCommonContext] = [:]
     var voterPages: [MessageId: PollVoterPages] = [:]
     private var pollStats: [MessageId: PollStatsContext] = [:], requestLists: [PeerId: CommunityPeerLinkRequestsContext] = [:]
@@ -248,6 +242,7 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
     var affiliateStores: [String: LoomAppDataWeakAffiliateStore] = [:], shownInactiveChannels: [PeerId: EnginePeer] = [:]
     private var shownBoosts: [MyBoostStatus.Boost] = [], shownTerms: Set<String> = []
     public init(engine: TelegramEngine, hooks: LoomAppDataAccountHooks) { (self.engine, self.hooks) = (engine, hooks) }
+    public var visibility: Signal<LoomTelegramReadVisibility, NoError> { hooks.visibility }
     func register<T>(_ path: ReferenceWritableKeyPath<LoomAppDataAccountBackend, [String: T]>, _ value: T) -> (key: String, close: () -> Void) {
         let key = UUID().uuidString
         self[keyPath: path][key] = value
@@ -1156,15 +1151,6 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
         case .agentConfiguration(let inputReload): return agentConfiguration(reload: inputReload != 0)
         case .agentModels(let inputProviderId, let inputQuery, let inputOffset, let inputRevision): return agentModels(provider: inputProviderId, query: inputQuery, offset: inputOffset, revision: Value.int(inputRevision))
         case .agentProviders(let inputReload): return agentProviders(reload: inputReload != 0)
-        case .recentCalls: return recentCalls()
-        case .displayAs(let inputPeerId):
-            guard let id = peerId(inputPeerId) else { return nil }
-            let identities = hooks.callIdentities
-            return visible(id, combineLatest(engine.calls.cachedGroupCallDisplayAsAvailablePeers(peerId: id),
-                engine.data.subscribe(EngineItem.Peer.Peer(id: accountPeerId), EngineItem.Peer.Peer(id: id))) |> map { peers, pair in
-                guard let account = pair.0?._asPeer(), let chat = pair.1?._asPeer() else { return .emptyUpdate }
-                return LoomAppDataUpdate(identities(peers, account, chat), native: [account] + peers.map { $0.peer._asPeer() })
-            })
         case .room(let key, _), .roomLevels(let key), .roomConnection(let key):
             guard let room = rooms[key] else { return nil }
             if case .room(_, let count) = requestRead.fields { return observe { room.state(count, $0) } }
@@ -1926,12 +1912,6 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
             if action == .loadPollVoters { pages.load(inputOption) } else { pages.copy(inputOption, using: hooks.copyPollText) }
         case .loadPollTimeline(let inputPeerId, let id): if let peerId = peerId(inputPeerId) { pollStats[cloudMessage(peerId, id)]?.loadVotesGraph() }
         case .loadPostForwards(let inputId): postForwards[inputId]?.loadMore()
-        case .newConference: newConference()
-        case .deleteRecentCalls(let inputMessageIds, let inputForEveryone):
-            guard let history = callHistory else { return }
-            let ids = inputMessageIds.compactMap { history.messages[$0] }
-            guard ids.count == inputMessageIds.count else { return }
-            _ = engine.messages.deleteMessagesInteractively(messageIds: ids, type: inputForEveryone ? .forEveryone : .forLocalPeer).startStandalone()
         case .authorizeLink(let inputSource, let inputRequest): linkAuthorizations[inputSource]?.start(inputRequest)
         case .shareGameScore(let inputSource): gameSources[inputSource]?.shareScore()
         case .setMainTab(let inputSession, let inputTab):
@@ -1975,7 +1955,6 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
             case .resetGroupLink: active.edit(.resetLink)
             default: break
             }
-        case .rateCall: rateCall(requestAction)
         case .renameDevice(let inputName): hooks.renameDevice(inputName, call)
         case .dismissPremiumPerk(let inputId): FastSettings.dismissPremiumPerk(inputId)
         case .logPremiumAccept: engine.accountData.addAppLogEvent(type: "promo_screen_accept")
@@ -2428,9 +2407,6 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
             guard let active = activeCalls[inputSession], let peerId = active.streamPeer else { return call.fail("peer") }
             complete(call, engine.calls.getGroupCallStreamCredentials(peerId: peerId, isLiveStream: false, revokePreviousCredentials: true)
                 |> afterNext { active.credentials.set(.single($0)) })
-        case .redial(let inputId): redial(inputId, call)
-        case .joinConference(let key): conference(key, revoke: nil, call)
-        case .revokeConferenceLink(let key, let link): conference(key, revoke: link, call)
         case .joinInvite(let inputHash): joinInvite(inputHash, call)
         case .revokeInviteLink(let inputId, _), .deleteInviteLink(let inputId, _), .deleteRevokedInviteLinks(let inputId, _), .createInviteLink(let inputId, _), .editInviteLink(let inputId, _, _):
             guard let id = peerId(inputId) else { return call.fail("invalid") }
