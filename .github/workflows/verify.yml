@@ -1,0 +1,33 @@
+name: Look at the app on Windows
+on:
+  push:
+    branches: [story3882-win-after]
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  look:
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        shot: [photo, draw, letters, commit, stroke]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, sparse-checkout: "check\nResources/tgs" }
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: 'D:/app', run-id: 51940370381, github-token: '${{ github.token }}' }
+      - name: Media
+        run: |
+          command -v ffmpeg || choco install -y --no-progress ffmpeg > /dev/null
+          mkdir -p check/media && cd check/media
+          ffmpeg -v error -f lavfi -i "gradients=s=1200x800:c0=0x3b82f6:c1=0xf97316:d=1" -frames:v 1 photo.png
+      - run: |
+          cd check && PYTHONUTF8=1 python run.py D:/app/Telegram.exe ${{ matrix.shot }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'win-${{ matrix.shot }}', path: check/shots }
