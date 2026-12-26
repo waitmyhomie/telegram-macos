@@ -1,0 +1,28 @@
+name: What Windows reads in the app
+on:
+  push:
+    branches: [app-speech-look]
+permissions: { contents: read, actions: read }
+defaults: { run: { shell: bash } }
+jobs:
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: before, run: 51855948477 }
+          - { name: after, run: 51936583333 }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, sparse-checkout: check }
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: 'D:/app', run-id: '${{ matrix.run }}', github-token: '${{ github.token }}' }
+      - run: |
+          python -m pip install -q uiautomation pillow
+          cd check; mkdir -p media shots roots; echo Notes > media/notes.txt
+          PYTHONUTF8=1 timeout 600 python look-speech.py D:/app/Telegram.exe ${{ matrix.name }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'shots-${{ matrix.name }}', path: check/shots }
