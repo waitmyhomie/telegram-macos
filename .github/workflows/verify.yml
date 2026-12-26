@@ -1,0 +1,118 @@
+name: Verify packages
+on:
+  push:
+    branches: [menu-tab-linux]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: verify-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, package: TelegramHost, args: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb xauth imagemagick xdotool libasound2-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang-18 lld-18 lld llvm-18 cmake ninja-build meson gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
+      - name: Converter of strings
+        run: |
+          if ! command -v plutil; then
+            f="$(find "$(dirname "$(realpath "$(command -v swift)")")" /usr/share/swift /opt -name plutil -type f 2>/dev/null | head -1)"
+            if [ -n "$f" ]; then dirname "$f" >> "$GITHUB_PATH"; echo "FACT plutil at $f"
+            else
+              mkdir -p "$RUNNER_TEMP/bin"; printf '#!/bin/sh\n[ "$1 $2 $3" = "-convert binary1 -o" ] && exec cp "$5" "$4"\nexit 1\n' > "$RUNNER_TEMP/bin/plutil"; chmod +x "$RUNNER_TEMP/bin/plutil"
+              echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"; echo "FACT plutil copies the text file"
+            fi
+          fi
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          git config submodule.submodules/tg_owt.url https://github.com/macosswift/tg_owt.git
+          git config submodule.submodules/tgcalls.url https://github.com/TelegramMessenger/tgcalls.git
+          git submodule update --init --depth 1 -- submodules/tg_owt submodules/tgcalls
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine third-party/td/td
+      - name: More sources
+        run: git submodule update --init --depth 1 -- third-party/widget-sandbox third-party/twidget submodules/libprisma submodules/tlottie submodules/tinyasr
+      - name: Engine
+        run: |
+          engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          python -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: A library to link with
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          C="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/calls"; mkdir -p "$C/lib"
+          if [ "$RUNNER_OS" = Windows ]; then
+            gh run download 51821527035 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"; ls "$C/lib" | head -20 | sed 's/^/FACT lib /'
+            cygpath -w "$C/lib" >> "$GITHUB_PATH"
+          elif [ "${{ matrix.package }}" != TelegramHost ]; then
+            cc -shared -fPIC -x c /dev/null -o "$C/lib/libcall_engine.so"
+          fi
+          echo "CALLS=$C" >> "$GITHUB_ENV"; echo "CLIENT_CALLS_LIBRARY=$C/lib" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$C/lib" >> "$GITHUB_ENV"
+      - name: The window library
+        if: matrix.package == 'TelegramHost'
+        run: |
+          cd packages/Loom/Devkit/gpui && cargo rustc --locked --release --lib --crate-type cdylib --features capture
+          echo "LOOM_HOST_LIBRARY=$PWD/target/release" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$PWD/target/release" >> "$GITHUB_ENV"
+      - name: Link dependencies
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh run download 51941423495 -R "$GITHUB_REPOSITORY" -n calls-linux -D /tmp/ivcalls; nm -D /tmp/ivcalls/lib/libcall_engine.so | grep call_engine_next_decoder_message
+          cp -r /tmp/ivcalls/. "$CALLS/"
+          mkdir -p core-xprojects/calls/build/x64
+          cp -r /tmp/ivcalls/. core-xprojects/calls/build/x64/
+          (cd core-xprojects/calls/build/x64 && sha256sum lib/*so* > SHA256SUMS)
+          echo "VOICE_OPUS_LIBRARY=$CALLS" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$CALLS/lib" >> "$GITHUB_ENV"
+      - name: App
+        run: |
+          set +e +o pipefail
+          export CC=clang-18 CXX=clang++-18
+          for n in 1; do
+            python3 -B packages/TelegramHost/build.py --engine "$TELEGRAM_ENGINE" > app.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' app.log | grep -aE "error: |fatal|Build complete|cannot be accessed" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            tail -15 app.log | cut -c1-300 | sed "s/^/FACT tail /"
+          done
+          exit $r
+
+      - name: Pack
+        run: |
+          app=$(tail -1 app.log)
+          tar -chzf /tmp/iv.tar.gz --exclude='*.o' --exclude='*.swiftmodule' --exclude='*.a' --exclude='*.build' -C "$(dirname "$app")" . -C "$CALLS" lib -C "$LOOM_HOST_LIBRARY" $(cd "$LOOM_HOST_LIBRARY" && ls *.so)
+      - uses: actions/upload-artifact@v4
+        with: { name: linux-app, path: /tmp/iv.tar.gz }
