@@ -1,0 +1,36 @@
+name: Linux web helper
+on:
+  push:
+    branches: [linux-webkit-check]
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 packages/Loom
+          git -C packages/Loom rev-parse HEAD
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
+          pkg-config --modversion webkit2gtk-4.1
+          PYTHONPATH=packages/TelegramHost python3 -B - <<'PY'
+          from pathlib import Path
+          import build, package, os
+          products = Path('products')
+          products.mkdir()
+          output = Path('output')
+          output.mkdir()
+          build.build_webkit(products, 4)
+          package.copy_links(products, products, output)
+          helper = output / 'loom-webkit'
+          assert not helper.is_symlink() and os.access(helper, os.X_OK)
+          PY
+          ldd output/loom-webkit | grep webkit
+          tar -C output -czf web.tar.gz loom-webkit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-webkit
+          path: web.tar.gz
