@@ -44,7 +44,7 @@ final class StartShared: AppShared, SharedAccountContextProtocol {
 extension StartShared: PhoneCallScreenHost {}
 
 final class StartContext: AppContext<StartShared>, AppAccountContext, LoomBackendContext {
-    private(set) static weak var current: StartContext?
+    static weak var current: StartContext?
     static func current(for id: AccountRecordId) -> StartContext? { current.flatMap { $0.account.id == id ? $0 : nil } }
     static func panes(in window: PlatformWindow?) -> MainPanes<StartContext>? { current.flatMap { $0.hostWindow === window ? $0.panes : nil } }
     let loomUI: LoomUIEnvironment
