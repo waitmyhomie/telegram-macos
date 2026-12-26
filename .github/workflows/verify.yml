@@ -1,0 +1,104 @@
+name: Screen edit on Windows x64
+on:
+  push:
+    branches: [screen-edit-win-2]
+permissions:
+  contents: read
+  actions: read
+env:
+  GIT_CONFIG_COUNT: 3
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: true
+  GIT_CONFIG_KEY_1: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_1: "git@github.com:"
+  GIT_CONFIG_KEY_2: core.symlinks
+  GIT_CONFIG_VALUE_2: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  app:
+    runs-on: windows-2022
+    timeout-minutes: 350
+    steps:
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Sources
+        run: |
+          git init -q /d/t && cd /d/t
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git fetch -q --depth 1 origin "$GITHUB_SHA" && git checkout -q FETCH_HEAD
+          git config submodule.submodules/tg_owt.url https://github.com/macosswift/tg_owt.git
+          git submodule update --init --depth 1 -- packages/Loom submodules/tg_owt submodules/tgcalls submodules/tlottie submodules/tinyasr third-party/widget-sandbox third-party/twidget submodules/libprisma
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine third-party/td/td
+          choco install -y --no-progress nasm make > /dev/null; python -m pip install -q meson ninja
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          git log -1 --format='FACT built from %H'
+      - name: Engine
+        run: |
+          cd /d/t
+          if ! command -v swift; then
+            S="$(cygpath "$LOCALAPPDATA")/Programs/Swift"
+            for d in "$S"/Toolchains/*/usr/bin "$S"/Runtimes/*/usr/bin; do ls -d "$d"; export PATH="$d:$PATH"; cygpath -w "$d" >> "$GITHUB_PATH"; done
+          fi
+          swift --version
+          python -B tools/engine/stage.py D:/e
+          test -f /d/e/Package.swift
+          rm -rf /d/e/cache/lean-*
+          for f in $(type -ap ccache sccache | sort -u); do mv "$f" "$f.aside" || mv "$f.exe" "$f.exe.aside"; done
+      - name: Key of the call library
+        id: calls
+        run: cd /d/t && echo "key=calls-w22-$(git rev-parse HEAD:core-xprojects/calls HEAD:core-xprojects/stamp.py HEAD:packages/TelegramCallsCore HEAD:packages/CallsMediaIsolation HEAD:submodules/tg_owt HEAD:submodules/tgcalls | sha256sum | cut -c1-20)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: kept
+        with:
+          key: ${{ steps.calls.outputs.key }}
+          path: |
+            D:/t/core-xprojects/calls/build/x64/lib
+            D:/t/core-xprojects/calls/build/x64/include
+            D:/t/core-xprojects/calls/build/x64/SHA256SUMS
+            D:/t/core-xprojects/calls/build/x64/stamp
+      - name: Call library
+        run: |
+          cd /d/t && mkdir -p /d/logs
+          python -B core-xprojects/calls/calls_windows.py core-xprojects/calls/build --arch x64 --jobs 4 > /d/logs/calls.log 2>&1 || { grep -a "error" /d/logs/calls.log | head -15 | cut -c1-300; tail -15 /d/logs/calls.log; exit 1; }
+          tail -6 /d/logs/calls.log
+      - uses: actions/cache/save@v4
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          key: ${{ steps.calls.outputs.key }}
+          path: |
+            D:/t/core-xprojects/calls/build/x64/lib
+            D:/t/core-xprojects/calls/build/x64/include
+            D:/t/core-xprojects/calls/build/x64/SHA256SUMS
+            D:/t/core-xprojects/calls/build/x64/stamp
+      - name: The app from nothing
+        run: cd /d/t && python -Bu .github/screen.py cold
+      - if: always()
+        run: df -h /c /d | sed 's/^/FACT /'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: cold, path: D:/logs}
+      - name: One screen, only-app
+        run: cd /d/t && python -Bu .github/screen.py only
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: only, path: D:/logs}
+      - name: Copies by themselves
+        run: cd /d/t && python -Bu .github/screen.py copies
+      - name: A changed interface
+        run: cd /d/t && python -Bu .github/screen.py interface
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: checks, path: D:/logs}
+      - name: One screen, full build.py
+        timeout-minutes: 75
+        run: cd /d/t && python -Bu .github/screen.py full
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: full, path: D:/logs}
