@@ -1,0 +1,341 @@
+diff --git a/Devkit/android/platform/src/keyboard.rs b/Devkit/android/platform/src/keyboard.rs
+new file mode 100644
+index 0000000..9edde26
+--- /dev/null
++++ b/Devkit/android/platform/src/keyboard.rs
+@@ -0,0 +1,114 @@
++use std::time::{Duration, Instant};
++
++#[derive(Default)]
++pub struct Keyboard {
++    pub session: u32,
++    manual: bool,
++    requested: bool,
++}
++
++impl Keyboard {
++    pub fn publish(&mut self, session: u32, automatic: bool, requested: bool) {
++        self.requested = requested || (self.session == session && self.requested);
++        self.session = session;
++        self.manual = !automatic;
++    }
++
++    pub fn tapped(&mut self) {
++        self.requested = true;
++    }
++
++    pub fn follow(&mut self, new: bool) -> Action {
++        match (new, self.manual, std::mem::take(&mut self.requested)) {
++            (true, true, false) => Action::Wait,
++            (false, _, true) => Action::Show,
++            _ => Action::Sync,
++        }
++    }
++}
++
++#[derive(Debug, PartialEq)]
++pub enum Action {
++    Wait,
++    Show,
++    Sync,
++}
++
++#[derive(Default)]
++pub struct Tap {
++    fingers: usize,
++    start: Option<([f32; 2], Instant)>,
++}
++
++impl Tap {
++    pub fn press(&mut self, at: [f32; 2], time: Instant) {
++        self.fingers += 1;
++        self.start = (self.fingers == 1).then_some((at, time));
++    }
++
++    pub fn moved(&mut self, [x, y]: [f32; 2], slop: f32) {
++        self.start = self.start.filter(|([a, b], _)| (x - a).hypot(y - b) <= slop);
++    }
++
++    pub fn release(&mut self, time: Instant, limit: Duration) -> Option<[f32; 2]> {
++        self.fingers = self.fingers.saturating_sub(1);
++        let (at, start) = self.start.take()?;
++        (time.checked_duration_since(start)? < limit).then_some(at)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn chat_focus_waits_but_an_explicit_action_can_open_or_reopen() {
++        let mut keyboard = Keyboard::default();
++        keyboard.publish(10, false, false);
++        assert_eq!(keyboard.follow(true), Action::Wait);
++        keyboard.tapped();
++        assert_eq!(keyboard.follow(true), Action::Sync);
++        assert_eq!(keyboard.follow(false), Action::Sync);
++        keyboard.tapped();
++        assert_eq!(keyboard.follow(false), Action::Show);
++        for new in [false, true] {
++            keyboard.publish(10, false, true);
++            keyboard.publish(10, false, false);
++            assert_eq!(keyboard.follow(new), if new { Action::Sync } else { Action::Show });
++            assert_eq!(keyboard.follow(true), Action::Wait);
++        }
++    }
++
++    #[test]
++    fn requests_do_not_follow_focus_to_another_chat() {
++        let mut keyboard = Keyboard::default();
++        keyboard.publish(1, false, true);
++        keyboard.publish(2, false, false);
++        assert_eq!(keyboard.follow(true), Action::Wait);
++        keyboard.publish(3, true, false);
++        assert_eq!(keyboard.follow(true), Action::Sync);
++        keyboard.publish(4, false, false);
++        assert_eq!(keyboard.follow(true), Action::Wait);
++    }
++
++    #[test]
++    fn only_a_short_single_press_without_a_drag_is_a_tap() {
++        let mut tap = Tap::default();
++        let start = Instant::now();
++        let limit = Duration::from_millis(500);
++        let at = [40., 50.];
++        tap.press(at, start);
++        tap.moved([42., 53.], 8.);
++        assert_eq!(tap.release(start + limit / 2, limit), Some(at));
++        tap.press(at, start);
++        tap.moved([49., 50.], 8.);
++        tap.moved(at, 8.);
++        assert_eq!(tap.release(start, limit), None);
++        tap.press(at, start);
++        assert_eq!(tap.release(start + limit, limit), None);
++        tap.press(at, start);
++        tap.press(at, start);
++        assert_eq!(tap.release(start, limit), None);
++        assert_eq!(tap.release(start, limit), None);
++    }
++}
+diff --git a/Devkit/android/platform/src/lib.rs b/Devkit/android/platform/src/lib.rs
+index 8f43d18..1881060 100644
+--- a/Devkit/android/platform/src/lib.rs
++++ b/Devkit/android/platform/src/lib.rs
+@@ -6,6 +6,7 @@ mod fonts;
+ #[path = "../../src/ime.rs"]
+ mod ime;
+ mod input;
++mod keyboard;
+ mod keys;
+ mod pacing;
+ mod platform;
+diff --git a/Devkit/android/platform/src/platform.rs b/Devkit/android/platform/src/platform.rs
+index ce3b302..20b164a 100644
+--- a/Devkit/android/platform/src/platform.rs
++++ b/Devkit/android/platform/src/platform.rs
+@@ -12,7 +12,7 @@ use futures::channel::oneshot;
+ use gpui::{
+     ActivityGuard, AnyWindowHandle, AppLifecyclePhase, ClipboardItem, ClipboardKind, CursorStyle, ForegroundExecutor, GestureTuning, Keystroke, Modifiers, OperatingSystem, PathPromptOptions,
+     Platform, PlatformCallbacks, PlatformDisplay, PlatformGestures, PlatformInfo, PlatformKeyboardLayout, PlatformTarget, PlatformTextSystem, PlatformWindow, RunnableVariant, ScrollPhysics, Task,
+-    TouchPhase, WakeQueueReceiver, WindowAppearance, WindowKind, WindowParams, run_runnable,
++    WakeQueueReceiver, WindowAppearance, WindowKind, WindowParams, run_runnable,
+ };
+ use gpui_renderer_wgpu::GpuContext;
+ use std::{
+@@ -153,10 +153,13 @@ impl AndroidPlatform {
+         for received in input::read(activity::app()) {
+             match received {
+                 Received::Input(input) => {
+-                    let is_touch = matches!(&input, gpui::PlatformInput::Touch(touch) if touch.phase == TouchPhase::Ended);
++                    let tap = match &input {
++                        gpui::PlatformInput::Touch(touch) => self.text_input.borrow_mut().touch(touch),
++                        _ => None,
++                    };
+                     window.dispatch(input);
+-                    if is_touch {
+-                        self.text_input.borrow_mut().show_again();
++                    if let Some(position) = tap {
++                        TextInput::tapped(position);
+                     }
+                 }
+                 Received::Key { stroke, pressed, held } => window.key(stroke, pressed, held),
+diff --git a/Devkit/android/platform/src/text_input.rs b/Devkit/android/platform/src/text_input.rs
+index a0ded13..8509e1b 100644
+--- a/Devkit/android/platform/src/text_input.rs
++++ b/Devkit/android/platform/src/text_input.rs
+@@ -1,7 +1,20 @@
+-use crate::{activity, ime, ime::ImeCommand};
+-use gpui::{FocusId, PlatformInputHandler};
++use crate::{activity, ime, ime::ImeCommand, keyboard::{Action, Keyboard, Tap}};
++use gpui::{FocusId, GestureTuning, PlatformInputHandler, TouchEvent, TouchPhase};
+ use safer_ffi::prelude::*;
+-use std::ops::Range;
++use std::{cell::{Cell, RefCell}, ops::Range};
++
++type Hit = extern "C" fn(u32, f32, f32) -> bool;
++
++thread_local! {
++    static HIT: Cell<Option<Hit>> = const { Cell::new(None) };
++    static KEYBOARD: RefCell<Keyboard> = RefCell::default();
++}
++
++#[ffi_export]
++pub fn loom_android_keyboard(session: u32, automatic: bool, requested: bool, hit: Hit) {
++    HIT.set(Some(hit));
++    KEYBOARD.with_borrow_mut(|keyboard| keyboard.publish(session, automatic, requested));
++}
+ 
+ const MULTILINE: u32 = 1;
+ const SECURE: u32 = 4;
+@@ -23,6 +36,7 @@ pub struct TextInput {
+     applied: u64,
+     acknowledged: u64,
+     is_hidden: bool,
++    tap: Tap,
+ }
+ 
+ pub enum Press {
+@@ -181,10 +195,27 @@ impl TextInput {
+         }
+     }
+ 
+-    pub fn show_again(&mut self) {
+-        if self.is_active() && self.is_hidden {
+-            self.is_hidden = false;
+-            activity::show_keyboard(true);
++    pub fn touch(&mut self, touch: &TouchEvent) -> Option<[f32; 2]> {
++        let tuning = GestureTuning::default();
++        let at = [touch.position.x.into(), touch.position.y.into()];
++        let time = touch.timestamp.unwrap_or_else(gpui::Instant::now);
++        match touch.phase {
++            TouchPhase::Started => self.tap.press(at, time),
++            TouchPhase::Cancelled => self.tap = Tap::default(),
++            TouchPhase::Moved | TouchPhase::Ended => {
++                self.tap.moved(at, tuning.touch_slop.into());
++                if touch.phase == TouchPhase::Ended {
++                    return self.tap.release(time, tuning.long_press_duration);
++                }
++            }
++        }
++        None
++    }
++
++    pub fn tapped([x, y]: [f32; 2]) {
++        let session = KEYBOARD.with_borrow(|keyboard| keyboard.session);
++        if HIT.get().is_some_and(|hit| hit(session, x, y)) {
++            KEYBOARD.with_borrow_mut(Keyboard::tapped);
+         }
+     }
+ 
+@@ -203,6 +234,14 @@ impl TextInput {
+         };
+         let focus = handler.focus_id();
+         let is_new = self.session == 0 || self.focus != focus || self.flags != flags;
++        match KEYBOARD.with_borrow_mut(|keyboard| keyboard.follow(is_new)) {
++            Action::Wait => return self.end(),
++            Action::Show => {
++                self.is_hidden = false;
++                activity::show_keyboard(true);
++            }
++            Action::Sync => {}
++        }
+         if is_new {
+             self.last_session += 1;
+             self.session = self.last_session;
+@@ -215,7 +254,7 @@ impl TextInput {
+     }
+ 
+     fn end(&mut self) {
+-        if self.session != 0 {
++        if self.is_active() {
+             self.session = 0;
+             self.shown = Shown::default();
+             self.push(false);
+diff --git a/Devkit/desktop/Sources/CLoomHost/include/loom_host.h b/Devkit/desktop/Sources/CLoomHost/include/loom_host.h
+index 60ef7fb..e94d011 100644
+--- a/Devkit/desktop/Sources/CLoomHost/include/loom_host.h
++++ b/Devkit/desktop/Sources/CLoomHost/include/loom_host.h
+@@ -19,6 +19,7 @@ typedef struct {
+ 
+ #ifdef __ANDROID__
+ bool loom_android_dark(void);
++void loom_android_keyboard(uint32_t session, bool automatic, bool requested, bool (*_Nonnull hit)(uint32_t, float, float));
+ LoomHostRect loom_android_insets(void);
+ #endif
+ 
+diff --git a/Sources/LoomUI/Portable/PortableLoomView.swift b/Sources/LoomUI/Portable/PortableLoomView.swift
+index 1e14897..18582b0 100644
+--- a/Sources/LoomUI/Portable/PortableLoomView.swift
++++ b/Sources/LoomUI/Portable/PortableLoomView.swift
+@@ -538,6 +538,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
+     private(set) var contextPaint: LoomContextPaintTiles?
+     public var onHostMagnify: ((LoomInputEvent) -> Bool)?
+     public weak var documentTextInput: LoomDocumentTextInput?
++    #if os(Android)
++    public var opensKeyboardOnFocus = true
++    public var keyboardRequested = false
++    #endif
+     public var firstMouse: ((LoomInputEvent?) -> Bool)?
+     var interactionProxies: [String: LoomInteractionView] = [:]
+     var interactionHidden: Set<String> = []
+diff --git a/Sources/LoomUI/Renderer/DesktopStage.swift b/Sources/LoomUI/Renderer/DesktopStage.swift
+index 79976ef..cd5cdbf 100644
+--- a/Sources/LoomUI/Renderer/DesktopStage.swift
++++ b/Sources/LoomUI/Renderer/DesktopStage.swift
+@@ -1219,6 +1219,17 @@ public final class DesktopStage: LoomWindowSystem {
+         onFieldSync?(input)
+     }
+ 
++    #if os(Android)
++    func editor(for session: UInt32) -> LoomView? { edited(session)?.view }
++
++    func tappedEditor(_ session: UInt32, at point: CGPoint) -> Bool {
++        guard !screen.showsMenu, let view = window.focusedTextInput, window.textInput(at: point) === view else { return false }
++        if edited(session)?.view === view { return true }
++        view.keyboardRequested = true
++        return false
++    }
++    #endif
++
+     public func index(_ asked: UInt32, _ point: CGPoint) -> Int? {
+         edited(asked).map { $0.input.index(at: $0.view.convert(point, from: nil)) }
+     }
+diff --git a/Sources/LoomUI/Renderer/RenderWindow.swift b/Sources/LoomUI/Renderer/RenderWindow.swift
+index 19c7028..561736c 100644
+--- a/Sources/LoomUI/Renderer/RenderWindow.swift
++++ b/Sources/LoomUI/Renderer/RenderWindow.swift
+@@ -81,6 +81,14 @@ public extension LoomRenderWindow {
+     func open(link: String) { loom_host_open_url(link) }
+ 
+     func publish(_ field: RenderedField) {
++        #if os(Android) && LOOM_PORTABLE
++        let editor = stage?.editor(for: field.session)
++        loom_android_keyboard(field.session, editor?.opensKeyboardOnFocus ?? true, editor?.keyboardRequested ?? false) { session, x, y in
++            let window = RenderWindows.current, point = CGPoint(x: Double(x), y: Double(y))
++            return window.stage?.tappedEditor(session, at: point) == true || window.screen?.tappedField(session, at: point) == true
++        }
++        editor?.keyboardRequested = false
++        #endif
+         if field.isOffered { return loom_host_offer_field(field.session) }
+         loom_host_field(field.session, field.text, field.isSecret, field.anchor, field.caret, field.marked?.lowerBound ?? .max, field.marked?.upperBound ?? .max,
+                         Float(field.frame.minX), Float(field.frame.minY), Float(field.frame.width), Float(field.frame.height))
+diff --git a/Sources/LoomUI/Renderer/Screen.swift b/Sources/LoomUI/Renderer/Screen.swift
+index 66ddf20..f7c696d 100644
+--- a/Sources/LoomUI/Renderer/Screen.swift
++++ b/Sources/LoomUI/Renderer/Screen.swift
+@@ -3402,6 +3402,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+         return window(e).then(placement).bounds(CGRect(x: left, y: top, width: max(0, min(rect.maxX, area.maxX) - left), height: max(0, min(rect.maxY, area.maxY) - top)))
+     }
+ 
++    #if os(Android) && LOOM_PORTABLE
++    func tappedField(_ session: UInt32, at point: CGPoint) -> Bool {
++        guard !showsMenu, let owner = owner(session), let field = owner.painter.field?.element else { return false }
++        guard let local = owner === self ? point : owner.placement.inverse?.apply(point) else { return false }
++        return owner.hit(local, { $0 === field }) != nil
++    }
++    #endif
++
+     public func index(_ session: UInt32, _ p: CGPoint) -> Int? {
+         if let owner = owner(session), owner !== self { return owner.index(session, owner.placement.inverse?.apply(p) ?? p) }
+         guard let field = painter.field, field.session == session, let e = field.element, !KeyEntry.holds(e), e.kind != .codeField else { return nil }
