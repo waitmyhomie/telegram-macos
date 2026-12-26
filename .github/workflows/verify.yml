@@ -1,7 +1,7 @@
 name: Measure build speed
 on:
   push:
-    branches: [measure-loom-documents, measure-slow-files]
+    branches: [slow-profile-4163]
 permissions:
   contents: read
 env:
@@ -34,7 +34,8 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-            sudo apt-get update -q; sudo apt-get install -y -q libasound2-dev nasm
+            sudo apt-get update -q; sudo apt-get install -y -q libasound2-dev nasm libopus-dev
+            echo "C_INCLUDE_PATH=/usr/include/opus" >> "$GITHUB_ENV"
             grep -m1 "model name" /proc/cpuinfo | sed 's/^/FACT /'; free -g | sed -n 2p | sed 's/^/FACT /'
             sudo mkdir -p /d && sudo chown "$USER" /d
           else
