@@ -1,0 +1,71 @@
+name: Android app
+on:
+  push:
+    branches: [keyboard-app-check]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix: { kind: [clean, keyboard] }
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      RUSTUP_TOOLCHAIN: 1.100.0
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Sources
+        run: |
+          set -eux
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom third-party/widget-sandbox submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine third-party/td/td
+          git apply .android/app2.patch .android/getcontext.patch
+          if [ ${{ matrix.kind }} = clean ]; then git apply -R .android/kb-app.patch; else git -C packages/Loom apply "$PWD/.android/kb-loom-pin.patch"; fi
+          git status -s --ignore-submodules=none | head -40
+          sed -i 's/--product Telegram)/--product Telegram -Xswiftc -DSAMPLE_ACCOUNT)/' packages/TelegramHost/Android/build.sh
+          grep -n SAMPLE_ACCOUNT packages/TelegramHost/Android/build.sh
+      - name: Tools
+        run: |
+          set -eux
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf pkg-config build-essential zip gnupg2 libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libpython3-dev libstdc++-13-dev libxml2-dev libncurses-dev libz3-dev tzdata libasound2-dev libssl-dev libzstd-dev libclang-dev openjdk-21-jdk-headless imagemagick
+          mkdir -p "$RUNNER_TEMP/swift"
+          curl -fsSL --retry 3 https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz -o "$RUNNER_TEMP/swift.tar.gz"
+          echo "d43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6  $RUNNER_TEMP/swift.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/swift.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/swift"; rm "$RUNNER_TEMP/swift.tar.gz"
+          export PATH="$RUNNER_TEMP/swift/usr/bin:$PATH"
+          swift sdk install https://download.swift.org/swift-6.4.4-release/android-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_android.artifactbundle.tar.gz --checksum 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;30.0.16248370' < /dev/null
+          rustup toolchain install 1.100.0 --profile minimal --no-self-update
+          rustup target add aarch64-linux-android --toolchain 1.100.0
+          cargo install cargo-ndk --version 4.1.2 --locked
+          echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          df -h /; free -g
+      - name: Engine
+        run: python3 -B tools/engine/stage.py "$RUNNER_TEMP/engine"
+      - name: App
+        run: |
+          set +e +o pipefail
+          export CONFIGURATION=release JOBS=4 ENGINE="$RUNNER_TEMP/engine" SCRATCH="$RUNNER_TEMP/out"
+          for n in 1 2 3; do
+            bash packages/TelegramHost/Android/build.sh > app.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' app.log | grep -aE "error: |error\[|fatal|Build complete|TelegramAndroid.apk|warning: .*bundles" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            tail -25 app.log | cut -c1-400 | sed "s/^/FACT tail /"
+          done
+          mkdir -p made; cp "$RUNNER_TEMP/out/TelegramAndroid.apk" app.log made/
+          cp packages/Loom/Devkit/android/target/aarch64-linux-android/release/libloomhost.so made/
+          df -h /
+          exit $r
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'android-${{ matrix.kind }}', path: made, retention-days: 7 }

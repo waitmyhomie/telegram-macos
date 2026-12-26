@@ -1,0 +1,207 @@
+diff --git a/Telegram-Mac/app/AppDelegate.swift b/Telegram-Mac/app/AppDelegate.swift
+index 002756d7b..bde5b4d69 100644
+--- a/Telegram-Mac/app/AppDelegate.swift
++++ b/Telegram-Mac/app/AppDelegate.swift
+@@ -87,9 +87,6 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSWindowDelegate {
+     var containerUrl:String!
+ 
+     private let sharedContextPromise = Promise<SharedApplicationContext>()
+-    private var sharedContextOnce: Signal<SharedApplicationContext, NoError> {
+-        return sharedContextPromise.get() |> take(1) |> deliverOnMainQueue
+-    }
+     private(set) var sharedApplicationContextValue: SharedApplicationContext?
+     private(set) var supportAccountContextValue: SupportAccountContext?
+ 
+diff --git a/packages/ChatCompactRows/Sources/ChatCompactRows/Drawn/ChatLoomDrawnRowNative.swift b/packages/ChatCompactRows/Sources/ChatCompactRows/Drawn/ChatLoomDrawnRowNative.swift
+index dd1dee886..d1227bcdf 100644
+--- a/packages/ChatCompactRows/Sources/ChatCompactRows/Drawn/ChatLoomDrawnRowNative.swift
++++ b/packages/ChatCompactRows/Sources/ChatCompactRows/Drawn/ChatLoomDrawnRowNative.swift
+@@ -1118,7 +1118,7 @@ public final class ChatLoomDrawnRowNative {
+                 self.menuVersion += 1
+                 self.menuDisposable.set(nil)
+                 self.setMenuKey(nil)
+-                item?.chatInteraction.focusInputField()
++                item?.chatInteraction.returnFocusToInput()
+             }
+             self.activeMenu = menu
+             self.setMenuKey(key)
+diff --git a/packages/ChatCore/Sources/ChatCore/ChatHistoryReply.swift b/packages/ChatCore/Sources/ChatCore/ChatHistoryReply.swift
+index c3ec2e15a..4eaae95b0 100644
+--- a/packages/ChatCore/Sources/ChatCore/ChatHistoryReply.swift
++++ b/packages/ChatCore/Sources/ChatCore/ChatHistoryReply.swift
+@@ -270,7 +270,7 @@ public final class ChatCompactReply {
+         } else if model is StoryReplyModel, let attribute = message.storyAttribute {
+             row.chatInteraction.openStory(message.id, attribute.storyId)
+         } else {
+-            row.chatInteraction.focusInputField()
++            row.chatInteraction.returnFocusToInput()
+             ChatHistoryReply.open(message, interaction: row.chatInteraction)
+         }
+     }
+diff --git a/packages/ChatCore/Sources/ChatCore/ChatInterfaceInteraction.swift b/packages/ChatCore/Sources/ChatCore/ChatInterfaceInteraction.swift
+index 953db6035..962bfdaa5 100644
+--- a/packages/ChatCore/Sources/ChatCore/ChatInterfaceInteraction.swift
++++ b/packages/ChatCore/Sources/ChatCore/ChatInterfaceInteraction.swift
+@@ -649,6 +649,7 @@ public final class ChatInteraction {
+         }
+     }
+     public var focusInputField:()->Void = {}
++    public func returnFocusToInput() { if !Platform.current.input.typesOnScreen { focusInputField() } }
+     public var openInfo:(PeerId, Bool, MessageId?, ChatInitialAction?) -> Void = {_,_,_,_  in}
+     public var openInfoWithAnalytics: ((PeerId, Bool, MessageId?, ChatInitialAction?, AnalyticsContext) -> Void)?
+     public func openInfoObserved(_ peerId: PeerId, _ toChat: Bool, _ postId: MessageId?, _ action: ChatInitialAction?, analyticsContext: AnalyticsContext) {
+diff --git a/packages/ChatUI/Sources/ChatUI/ChatController+AppearanceSubscriptions.swift b/packages/ChatUI/Sources/ChatUI/ChatController+AppearanceSubscriptions.swift
+index be69d2883..1b586c2bf 100644
+--- a/packages/ChatUI/Sources/ChatUI/ChatController+AppearanceSubscriptions.swift
++++ b/packages/ChatUI/Sources/ChatUI/ChatController+AppearanceSubscriptions.swift
+@@ -12,7 +12,7 @@ extension ChatController {
+         if let window = window {
+             selectTextController.initializeHandlers(for: window, chatInteraction:chatInteraction)
+         }
+-        if !hasCaretInOtherField { _ = context.window.makeFirstResponder(genericView.inputView.textView.responder) }
++        if !hasCaretInOtherField, !Platform.current.input.typesOnScreen { _ = context.window.makeFirstResponder(genericView.inputView.textView.responder) }
+ 
+         let subscriptions = DisposableSet()
+         run(.appearance, subscriptions)
+diff --git a/packages/ChatUI/Sources/ChatUI/ChatController+Presentation.swift b/packages/ChatUI/Sources/ChatUI/ChatController+Presentation.swift
+index dbfd1324c..ae5ec19ce 100644
+--- a/packages/ChatUI/Sources/ChatUI/ChatController+Presentation.swift
++++ b/packages/ChatUI/Sources/ChatUI/ChatController+Presentation.swift
+@@ -185,7 +185,7 @@ extension ChatController {
+                 self?.chatInteraction.update { $0.withUpdatedBasicActions((false, false)) }
+             }
+         }
+-        _ = window?.makeFirstResponder(value.selectionState != nil ? selectManager.focus : firstResponder())
++        if value.selectionState != nil { _ = window?.makeFirstResponder(selectManager.focus) } else { chatInteraction.returnFocusToInput() }
+         genericView.loomHistoryList.pins.photos.update()
+     }
+ 
+diff --git a/packages/ChatUI/Sources/ChatUI/ChatController.swift b/packages/ChatUI/Sources/ChatUI/ChatController.swift
+index 95eea1d8c..f4059200a 100644
+--- a/packages/ChatUI/Sources/ChatUI/ChatController.swift
++++ b/packages/ChatUI/Sources/ChatUI/ChatController.swift
+@@ -916,7 +916,7 @@ public final class ChatController<Context: AccountContextProtocol>: LoomPageSess
+             guard let self else { return }
+             self.applyCaptureExclusionIfNeeded()
+             if self.genericView.view.window === self.context.window, self.navigationController?.controller === self.page, !LoomModals.has(in: self.context.window), !self.hasCaretInOtherField {
+-                _ = self.context.window.makeFirstResponder(self.firstResponder())
++                self.chatInteraction.returnFocusToInput()
+             }
+         }
+ 
+diff --git a/packages/ChatUI/Sources/ChatUI/ChatMessagePreview.swift b/packages/ChatUI/Sources/ChatUI/ChatMessagePreview.swift
+index 43a7455f4..f2887d271 100644
+--- a/packages/ChatUI/Sources/ChatUI/ChatMessagePreview.swift
++++ b/packages/ChatUI/Sources/ChatUI/ChatMessagePreview.swift
+@@ -536,7 +536,7 @@ private final class ChatPreviewRowContent {
+         surface.updateTextPreview(model: model, frame: bounds)
+         surface.view.onEmit = { [weak item] event, _ in
+             guard event == "openReply", let item, let message = item.message else { return }
+-            item.chatInteraction.focusInputField()
++            item.chatInteraction.returnFocusToInput()
+             ChatHistoryRowActions.openReplyMessage(message, interaction: item.chatInteraction)
+         }
+         if replySurface == nil {
+diff --git a/packages/MediaPlayerCore/Sources/MediaPlayerCore/MediaPlayer.swift b/packages/MediaPlayerCore/Sources/MediaPlayerCore/MediaPlayer.swift
+index 892eda931..e7528bd2d 100644
+--- a/packages/MediaPlayerCore/Sources/MediaPlayerCore/MediaPlayer.swift
++++ b/packages/MediaPlayerCore/Sources/MediaPlayerCore/MediaPlayer.swift
+@@ -158,7 +158,6 @@ final class MediaPlayerContext {
+     }
+     private let audioFeatureTap: (any MediaPlayerAudioTap)?
+     private(set) var audioRenderer: MediaPlayerAudioRendererContext?
+-    private var forceAudioToSpeaker = false
+     fileprivate let videoRenderer: VideoPlayerProxy<MediaPlayerSurface>
+     
+     func primeAudioFeatures() {
+diff --git a/packages/PlatformServices/Sources/PlatformServices/DesktopInput.swift b/packages/PlatformServices/Sources/PlatformServices/DesktopInput.swift
+index 0b4e86175..95ee247ef 100644
+--- a/packages/PlatformServices/Sources/PlatformServices/DesktopInput.swift
++++ b/packages/PlatformServices/Sources/PlatformServices/DesktopInput.swift
+@@ -141,10 +141,10 @@ public final class DesktopInput: PlatformInput {
+     private var localMonitors: [(id: UInt64, mask: UInt64, handler: LocalHandler)] = []
+     private var lastHardwareClickOrKey: TimeInterval?
+     private var nextMonitorID: UInt64 = 1
++    public let typesOnScreen: Bool
+ 
+-    public init(host: DesktopInputHost, shortcuts: DesktopShortcutMonitor? = nil) {
+-        self.host = host
+-        self.shortcuts = shortcuts
++    public init(host: DesktopInputHost, shortcuts: DesktopShortcutMonitor? = nil, typesOnScreen: Bool = false) {
++        (self.host, self.shortcuts, self.typesOnScreen) = (host, shortcuts, typesOnScreen)
+     }
+ 
+     public var hasMonitoringPermission: Bool { shortcuts != nil }
+diff --git a/packages/PlatformServices/Sources/PlatformServices/PlatformApplication.swift b/packages/PlatformServices/Sources/PlatformServices/PlatformApplication.swift
+index 8e58de086..95f321d4f 100644
+--- a/packages/PlatformServices/Sources/PlatformServices/PlatformApplication.swift
++++ b/packages/PlatformServices/Sources/PlatformServices/PlatformApplication.swift
+@@ -257,6 +257,7 @@ public protocol PlatformInput: AnyObject {
+     var typingLanguages: [String] { get }
+     var keyboardLanguage: String? { get }
+     var keyboardSelectionDidChange: Notification.Name { get }
++    var typesOnScreen: Bool { get }
+     var idleTime: TimeInterval { get }
+     var interactionIdleTime: TimeInterval { get }
+     var hardwareClickOrKeyIdleTime: TimeInterval { get }
+@@ -283,6 +284,7 @@ public extension PlatformInput {
+ }
+ 
+ public extension PlatformInput {
++    var typesOnScreen: Bool { false }
+     var typingLanguages: [String] { keyboardLanguages }
+     var interactionIdleTime: TimeInterval { idleTime }
+     var hardwareClickOrKeyIdleTime: TimeInterval { .infinity }
+diff --git a/packages/PlatformServices/Tests/PlatformServicesTests/DesktopInputTests.swift b/packages/PlatformServices/Tests/PlatformServicesTests/DesktopInputTests.swift
+index aa4e9ef5f..95b420e1f 100644
+--- a/packages/PlatformServices/Tests/PlatformServicesTests/DesktopInputTests.swift
++++ b/packages/PlatformServices/Tests/PlatformServicesTests/DesktopInputTests.swift
+@@ -47,6 +47,8 @@ final class DesktopInputTests: XCTestCase {
+         let monitor = Monitor()
+         let input: PlatformInput = DesktopInput(host: FakeHost(), shortcuts: monitor)
+         XCTAssertTrue(input.hasMonitoringPermission)
++        XCTAssertFalse(input.typesOnScreen)
++        XCTAssertTrue((DesktopInput(host: FakeHost(), typesOnScreen: true) as PlatformInput).typesOnScreen)
+         var events: [PlatformShortcutEvent] = []
+         XCTAssertNotNil(input.monitorGlobalShortcuts { events.append($0) })
+         monitor.handlers.first?(.interrupted)
+diff --git a/packages/SwiftMath/Sources/SwiftMath/MathRender/MTFontMathTable.swift b/packages/SwiftMath/Sources/SwiftMath/MathRender/MTFontMathTable.swift
+index ada59cca9..44312cea8 100755
+--- a/packages/SwiftMath/Sources/SwiftMath/MathRender/MTFontMathTable.swift
++++ b/packages/SwiftMath/Sources/SwiftMath/MathRender/MTFontMathTable.swift
+@@ -118,7 +118,6 @@ extension MTFont {
+     // MARK: - super/sub scripts
+ 
+     var superscriptShiftUp: CGFloat { fontUnitsToPt(constants.SuperscriptShiftUp) }
+-    var superscriptShiftUpCramped: CGFloat { fontUnitsToPt(constants.SuperscriptShiftUpCramped) }
+     var subscriptShiftDown: CGFloat { fontUnitsToPt(constants.SubscriptShiftDown) }
+     var superscriptBaselineDropMax: CGFloat { fontUnitsToPt(constants.SuperscriptBaselineDropMax) }
+     var subscriptBaselineDropMin: CGFloat { fontUnitsToPt(constants.SubscriptBaselineDropMin) }
+diff --git a/packages/TelegramHost/Sources/TelegramAndroid/TelegramAndroid.swift b/packages/TelegramHost/Sources/TelegramAndroid/TelegramAndroid.swift
+index 4108b01cd..460d19760 100644
+--- a/packages/TelegramHost/Sources/TelegramAndroid/TelegramAndroid.swift
++++ b/packages/TelegramHost/Sources/TelegramAndroid/TelegramAndroid.swift
+@@ -20,7 +20,7 @@ public func telegramAndroidMain() {
+     let isSample = arguments.contains("--sample"), usesTestServers = arguments.contains("--test-servers")
+     arguments.removeAll { ["--sample", "--test-servers"].contains($0) }
+     do {
+-        Platform.install(Platform.headless(input: WindowInput.start(), films: StartFilms.make()))
++        Platform.install(Platform.headless(input: WindowInput.start(typesOnScreen: true), films: StartFilms.make()))
+         let program = try LoomHostProgram(TelegramStart.windowArguments(arguments, keptIn: folder), size: TelegramStart.size)
+         let start = try TelegramStart(folder: isSample ? files.appendingPathComponent("sample") : folder, size: program.size, usesTestServers: usesTestServers, warn: report)
+         if isSample {
+diff --git a/packages/TelegramHost/Sources/TelegramStart/WindowInput.swift b/packages/TelegramHost/Sources/TelegramStart/WindowInput.swift
+index cc4f16612..d46607710 100644
+--- a/packages/TelegramHost/Sources/TelegramStart/WindowInput.swift
++++ b/packages/TelegramHost/Sources/TelegramStart/WindowInput.swift
+@@ -7,8 +7,8 @@ import PlatformServices
+ public final class WindowInput: DesktopInputHost {
+     private static var monitor: LoomEventMonitor?
+ 
+-    public static func start() -> PlatformInput {
+-        let host = WindowInput(), input = DesktopInput(host: host)
++    public static func start(typesOnScreen: Bool = false) -> PlatformInput {
++        let host = WindowInput(), input = DesktopInput(host: host, typesOnScreen: typesOnScreen)
+         monitor = LoomView.input.monitor([
+             .primaryDown, .primaryDragged, .primaryUp, .secondaryDown, .secondaryDragged, .secondaryUp, .otherDown, .otherDragged, .otherUp,
+             .moved, .scroll, .magnify, .rotate, .swipe, .keyDown, .keyUp, .modifiersChanged,

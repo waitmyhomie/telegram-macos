@@ -1,0 +1,116 @@
+diff --git a/Devkit/android/platform/src/platform.rs b/Devkit/android/platform/src/platform.rs
+index ce3b3026..30e5de9a 100644
+--- a/Devkit/android/platform/src/platform.rs
++++ b/Devkit/android/platform/src/platform.rs
+@@ -12,7 +12,7 @@ use futures::channel::oneshot;
+ use gpui::{
+     ActivityGuard, AnyWindowHandle, AppLifecyclePhase, ClipboardItem, ClipboardKind, CursorStyle, ForegroundExecutor, GestureTuning, Keystroke, Modifiers, OperatingSystem, PathPromptOptions,
+     Platform, PlatformCallbacks, PlatformDisplay, PlatformGestures, PlatformInfo, PlatformKeyboardLayout, PlatformTarget, PlatformTextSystem, PlatformWindow, RunnableVariant, ScrollPhysics, Task,
+-    TouchPhase, WakeQueueReceiver, WindowAppearance, WindowKind, WindowParams, run_runnable,
++    WakeQueueReceiver, WindowAppearance, WindowKind, WindowParams, run_runnable,
+ };
+ use gpui_renderer_wgpu::GpuContext;
+ use std::{
+@@ -153,10 +153,10 @@ impl AndroidPlatform {
+         for received in input::read(activity::app()) {
+             match received {
+                 Received::Input(input) => {
+-                    let is_touch = matches!(&input, gpui::PlatformInput::Touch(touch) if touch.phase == TouchPhase::Ended);
++                    let tap = if let gpui::PlatformInput::Touch(touch) = &input { self.text_input.borrow_mut().tap(touch) } else { None };
+                     window.dispatch(input);
+-                    if is_touch {
+-                        self.text_input.borrow_mut().show_again();
++                    if let Some(position) = tap {
++                        window.callbacks.input_handler.with(|handler| self.text_input.borrow_mut().show_again(handler, position));
+                     }
+                 }
+                 Received::Key { stroke, pressed, held } => window.key(stroke, pressed, held),
+diff --git a/Devkit/android/platform/src/text_input.rs b/Devkit/android/platform/src/text_input.rs
+index a0ded135..9e5e560b 100644
+--- a/Devkit/android/platform/src/text_input.rs
++++ b/Devkit/android/platform/src/text_input.rs
+@@ -1,10 +1,11 @@
+ use crate::{activity, ime, ime::ImeCommand};
+-use gpui::{FocusId, PlatformInputHandler};
++use gpui::{FocusId, Pixels, PlatformInputHandler, Point, TouchEvent, TouchPhase, px};
+ use safer_ffi::prelude::*;
+ use std::ops::Range;
+ 
+ const MULTILINE: u32 = 1;
+ const SECURE: u32 = 4;
++const TAP_REACH: Pixels = px(8.);
+ 
+ #[derive(Clone, Default, PartialEq)]
+ struct Shown {
+@@ -23,6 +24,7 @@ pub struct TextInput {
+     applied: u64,
+     acknowledged: u64,
+     is_hidden: bool,
++    pressed: Option<Point<Pixels>>,
+ }
+ 
+ pub enum Press {
+@@ -53,6 +55,14 @@ fn read(handler: &mut PlatformInputHandler, range: Range<usize>) -> Option<Strin
+     if range.is_empty() { Some(String::new()) } else { handler.text_for_range(range, &mut None) }
+ }
+ 
++fn takes(handler: &mut PlatformInputHandler, position: Point<Pixels>) -> bool {
++    if handler.character_index_for_point(position).is_some() {
++        return true;
++    }
++    let caret = handler.selected_text_range(true).and_then(|selection| handler.bounds_for_range(selection.range));
++    caret.is_none_or(|caret| handler.character_index_for_point(caret.center()).is_none())
++}
++
+ fn delete(handler: &mut PlatformInputHandler, before: usize, after: usize, code_points: bool) {
+     let Some(selection) = handler.selected_text_range(true) else { return };
+     let around = handler.marked_text_range().filter(|marked| marked.start <= selection.range.start && selection.range.end <= marked.end).unwrap_or(selection.range);
+@@ -181,8 +191,19 @@ impl TextInput {
+         }
+     }
+ 
+-    pub fn show_again(&mut self) {
+-        if self.is_active() && self.is_hidden {
++    pub fn tap(&mut self, touch: &TouchEvent) -> Option<Point<Pixels>> {
++        let is_near = |start: &Point<Pixels>| (touch.position - *start).magnitude() <= f64::from(TAP_REACH);
++        match touch.phase {
++            TouchPhase::Started => self.pressed = Some(touch.position),
++            TouchPhase::Moved => self.pressed = self.pressed.filter(is_near),
++            TouchPhase::Ended => return self.pressed.take().filter(is_near),
++            TouchPhase::Cancelled => self.pressed = None,
++        }
++        None
++    }
++
++    pub fn show_again(&mut self, handler: &mut PlatformInputHandler, position: Point<Pixels>) {
++        if self.is_active() && self.is_hidden && takes(handler, position) {
+             self.is_hidden = false;
+             activity::show_keyboard(true);
+         }
+diff --git a/Sources/LoomUI/Renderer/DesktopStage.swift b/Sources/LoomUI/Renderer/DesktopStage.swift
+index 79976ef1..4ba63605 100644
+--- a/Sources/LoomUI/Renderer/DesktopStage.swift
++++ b/Sources/LoomUI/Renderer/DesktopStage.swift
+@@ -1220,7 +1220,8 @@ public final class DesktopStage: LoomWindowSystem {
+     }
+ 
+     public func index(_ asked: UInt32, _ point: CGPoint) -> Int? {
+-        edited(asked).map { $0.input.index(at: $0.view.convert(point, from: nil)) }
++        let field = edited(asked), place = field?.view.convert(point, from: nil) ?? .zero
++        return field.flatMap { $0.view.bounds.contains(place) ? $0.input.index(at: place) : nil }
+     }
+ 
+     private var keyScreen: Screen? {
+diff --git a/Sources/LoomUI/Renderer/Screen.swift b/Sources/LoomUI/Renderer/Screen.swift
+index 66ddf208..49618cc8 100644
+--- a/Sources/LoomUI/Renderer/Screen.swift
++++ b/Sources/LoomUI/Renderer/Screen.swift
+@@ -3404,7 +3404,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+ 
+     public func index(_ session: UInt32, _ p: CGPoint) -> Int? {
+         if let owner = owner(session), owner !== self { return owner.index(session, owner.placement.inverse?.apply(p) ?? p) }
+-        guard let field = painter.field, field.session == session, let e = field.element, !KeyEntry.holds(e), e.kind != .codeField else { return nil }
++        guard let field = painter.field, field.session == session, let e = field.element, !KeyEntry.holds(e), e.kind != .codeField, window(e).bounds(CGRect(origin: .zero, size: e.frame.size)).contains(p) else { return nil }
+         return spot(e, field, p).offset
+     }
+ 
