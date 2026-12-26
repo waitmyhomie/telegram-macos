@@ -5094,10 +5094,10 @@
     },
     "BrowserButton": {
       "family": "webapp", "version": 1, "protected": false,
-      "summary": "A browser chrome button around the host's animated close, back or more glyph: in the tab bar, or as a floating overlay button in full screen. The caller adds the id, label and taps.",
+      "summary": "A browser chrome button around the theme?s close, back or more icon: in the tab bar, or as a floating overlay button in full screen. The caller adds the id, label and taps.",
       "parameters": ["media", "overlay = false"],
       "events": {}, "ids": [], "roles": [], "sizes": {},
-      "sample": "media: \"webBrowser:more:0\", overlay: true"
+      "sample": "media: \"theme:Icon_ChatActions:white\", overlay: true"
     },
     "PageFindBar": {
       "family": "webapp", "version": 1, "protected": false,

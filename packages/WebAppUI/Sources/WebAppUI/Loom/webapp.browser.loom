@@ -246,6 +246,8 @@ component BrowserTabItem(tab) {
     }
 }
 
+func browserIcon(name, overlay) = "theme:Icon_" + name + (overlay ? ":white" : ":text")
+
 BrowserFrame {
     let current = selectedTab()
     let isBack = current != nil && current.isBackButton == true
@@ -259,13 +261,14 @@ BrowserFrame {
                         }
                     }.frame(height: 50).fillWidth()
                 }.padding(leading: 40, trailing: 40).frame(height: 50).fillWidth().accessibility(role: "tabGroup")
-                BrowserButton(media: "webBrowser:backClose:" + (isBack ? "back" : "close"))
+                BrowserButton(media: browserIcon(isBack ? "ChatNavigationBack" : "Pip_Close", false))
                     .id("close")
                     .accessibility(l10n(isBack ? "VoiceOver.Common.Back" : "VoiceOver.Common.Close"))
                     .onTap { emit("closeButton") }
-                BrowserButton(media: "webBrowser:more:" + str(morePulse))
+                BrowserButton(media: browserIcon("ChatActions", false))
                     .alignSelf(.topTrailing)
                     .id("more")
+                    .keyframes(scale: morePulse > 0 ? [1, 0.85, 1] : [], duration: 0.2, restart: morePulse)
                     .accessibility(l10n("VoiceOver.Common.More"))
                     .onTap { emit("openMenu") }
             }.frame(height: 50).fillWidth().id("header")
@@ -305,13 +308,14 @@ BrowserFrame {
     }.fillWidth().fillHeight()
     if data.fullscreen {
         HStack(spacing: 0) {
-            BrowserButton(media: "webBrowser:backClose:" + (isBack ? "back" : "close"), overlay: true)
+            BrowserButton(media: browserIcon(isBack ? "ChatNavigationBack" : "Pip_Close", true), overlay: true)
                 .id("fs-close")
                 .accessibility(l10n(isBack ? "VoiceOver.Common.Back" : "VoiceOver.Common.Close"))
                 .onTap { emit("closeButton") }
             Spacer()
-            BrowserButton(media: "webBrowser:more:" + str(morePulse), overlay: true)
+            BrowserButton(media: browserIcon("ChatActions", true), overlay: true)
                 .id("fs-more")
+                .keyframes(scale: morePulse > 0 ? [1, 0.85, 1] : [], duration: 0.2, restart: morePulse)
                 .accessibility(l10n("VoiceOver.Common.More"))
                 .onTap { emit("openMenu") }
         }.padding(h: 30).frame(height: 60).fillWidth().pixelCenter().aboveNatives().id("fullscreen-controls")

@@ -38,7 +38,7 @@ public final class WebappBrowserController {
         guard let browserWindow = (context.hostWindow as? PageWindow)?.makeBrowser(frame) as? BrowserWindow & HandlerWindow else { return nil }
         let session = WebappBrowserSession(context: context, account: account, window: browserWindow)
         guard let key = session.register(),
-              let screen = LoomScreens.controller("webapp.browser", context: context, state: ["session": .string(key)], native: ["media": { [weak session] element, _ in session?.makeMedia(element) } as LoomNativeControlFactory, "layers": { [weak session] in session?.hostedLayer($0) } as LoomHostedLayerFactory, "images": session.images as Any]) as? LoomScreenController else { return nil }
+              let screen = LoomScreens.controller("webapp.browser", context: context, state: ["session": .string(key)], native: ["media": { [weak session] element, _ in session?.makeMedia(element) } as LoomNativeControlFactory, "images": session.images as Any]) as? LoomScreenController else { return nil }
         screen.onPublish = { [weak session] in session?.perform($0) }
         screen.barHeight = 0
         screen.analyticsContext = initialOrigin?.context ?? analyticsContext ?? Analytics.shared.unresolvedContext()
@@ -121,7 +121,6 @@ final class WebappBrowserSession {
         }
         return account.avatars(sites)
     }()
-    private let toolbarLottie = BrowserToolbarLottie()
     private var menuApps: [String: EnginePeer] = [:]
     private weak var window: PageWindow?
     private weak var owner: WebappBrowserController?
@@ -452,8 +451,6 @@ final class WebappBrowserSession {
         let prefix = "webBrowser:content:"
         return element.style.image.hasPrefix(prefix) ? WebappBrowserPageControl(entry: pageEntry(for: String(element.style.image.dropFirst(prefix.count)))) : nil
     }
-
-    func hostedLayer(_ element: Element) -> LoomHostedLayer? { toolbarLottie.hostedLayer(element) }
 
     private func makeRecord(_ snapshot: Snapshot) -> Value {
         let peers = snapshot.tabs.compactMap { $0.peer?._asPeer() }
