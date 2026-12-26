@@ -12,7 +12,7 @@ extension ChatController {
         if let window = window {
             selectTextController.initializeHandlers(for: window, chatInteraction:chatInteraction)
         }
-        if !hasCaretInOtherField { _ = context.window.makeFirstResponder(genericView.inputView.textView.responder) }
+        if !hasCaretInOtherField, !Platform.current.input.typesOnScreen { _ = context.window.makeFirstResponder(genericView.inputView.textView.responder) }
 
         let subscriptions = DisposableSet()
         run(.appearance, subscriptions)

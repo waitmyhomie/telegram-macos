@@ -270,7 +270,7 @@ public final class ChatCompactReply {
         } else if model is StoryReplyModel, let attribute = message.storyAttribute {
             row.chatInteraction.openStory(message.id, attribute.storyId)
         } else {
-            row.chatInteraction.focusInputField()
+            row.chatInteraction.returnFocusToInput()
             ChatHistoryReply.open(message, interaction: row.chatInteraction)
         }
     }

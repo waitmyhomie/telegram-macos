@@ -649,6 +649,7 @@ public final class ChatInteraction {
         }
     }
     public var focusInputField:()->Void = {}
+    public func returnFocusToInput() { if !Platform.current.input.typesOnScreen { focusInputField() } }
     public var openInfo:(PeerId, Bool, MessageId?, ChatInitialAction?) -> Void = {_,_,_,_  in}
     public var openInfoWithAnalytics: ((PeerId, Bool, MessageId?, ChatInitialAction?, AnalyticsContext) -> Void)?
     public func openInfoObserved(_ peerId: PeerId, _ toChat: Bool, _ postId: MessageId?, _ action: ChatInitialAction?, analyticsContext: AnalyticsContext) {

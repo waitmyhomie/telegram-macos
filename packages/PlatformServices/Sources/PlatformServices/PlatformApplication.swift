@@ -257,6 +257,7 @@ public protocol PlatformInput: AnyObject {
     var typingLanguages: [String] { get }
     var keyboardLanguage: String? { get }
     var keyboardSelectionDidChange: Notification.Name { get }
+    var typesOnScreen: Bool { get }
     var idleTime: TimeInterval { get }
     var interactionIdleTime: TimeInterval { get }
     var hardwareClickOrKeyIdleTime: TimeInterval { get }
@@ -283,6 +284,7 @@ public extension PlatformInput {
 }
 
 public extension PlatformInput {
+    var typesOnScreen: Bool { false }
     var typingLanguages: [String] { keyboardLanguages }
     var interactionIdleTime: TimeInterval { idleTime }
     var hardwareClickOrKeyIdleTime: TimeInterval { .infinity }

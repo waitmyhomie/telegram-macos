@@ -141,10 +141,10 @@ public final class DesktopInput: PlatformInput {
     private var localMonitors: [(id: UInt64, mask: UInt64, handler: LocalHandler)] = []
     private var lastHardwareClickOrKey: TimeInterval?
     private var nextMonitorID: UInt64 = 1
+    public let typesOnScreen: Bool
 
-    public init(host: DesktopInputHost, shortcuts: DesktopShortcutMonitor? = nil) {
-        self.host = host
-        self.shortcuts = shortcuts
+    public init(host: DesktopInputHost, shortcuts: DesktopShortcutMonitor? = nil, typesOnScreen: Bool = false) {
+        (self.host, self.shortcuts, self.typesOnScreen) = (host, shortcuts, typesOnScreen)
     }
 
     public var hasMonitoringPermission: Bool { shortcuts != nil }

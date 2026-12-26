@@ -185,7 +185,7 @@ extension ChatController {
                 self?.chatInteraction.update { $0.withUpdatedBasicActions((false, false)) }
             }
         }
-        _ = window?.makeFirstResponder(value.selectionState != nil ? selectManager.focus : firstResponder())
+        if value.selectionState != nil { _ = window?.makeFirstResponder(selectManager.focus) } else { chatInteraction.returnFocusToInput() }
         genericView.loomHistoryList.pins.photos.update()
     }
 

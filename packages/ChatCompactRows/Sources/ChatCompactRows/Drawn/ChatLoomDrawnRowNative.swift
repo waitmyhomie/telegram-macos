@@ -1118,7 +1118,7 @@ public final class ChatLoomDrawnRowNative {
                 self.menuVersion += 1
                 self.menuDisposable.set(nil)
                 self.setMenuKey(nil)
-                item?.chatInteraction.focusInputField()
+                item?.chatInteraction.returnFocusToInput()
             }
             self.activeMenu = menu
             self.setMenuKey(key)

@@ -47,6 +47,8 @@ final class DesktopInputTests: XCTestCase {
         let monitor = Monitor()
         let input: PlatformInput = DesktopInput(host: FakeHost(), shortcuts: monitor)
         XCTAssertTrue(input.hasMonitoringPermission)
+        XCTAssertFalse(input.typesOnScreen)
+        XCTAssertTrue((DesktopInput(host: FakeHost(), typesOnScreen: true) as PlatformInput).typesOnScreen)
         var events: [PlatformShortcutEvent] = []
         XCTAssertNotNil(input.monitorGlobalShortcuts { events.append($0) })
         monitor.handlers.first?(.interrupted)

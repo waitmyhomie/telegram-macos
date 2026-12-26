@@ -7,8 +7,8 @@ import PlatformServices
 public final class WindowInput: DesktopInputHost {
     private static var monitor: LoomEventMonitor?
 
-    public static func start() -> PlatformInput {
-        let host = WindowInput(), input = DesktopInput(host: host)
+    public static func start(typesOnScreen: Bool = false) -> PlatformInput {
+        let host = WindowInput(), input = DesktopInput(host: host, typesOnScreen: typesOnScreen)
         monitor = LoomView.input.monitor([
             .primaryDown, .primaryDragged, .primaryUp, .secondaryDown, .secondaryDragged, .secondaryUp, .otherDown, .otherDragged, .otherUp,
             .moved, .scroll, .magnify, .rotate, .swipe, .keyDown, .keyUp, .modifiersChanged,

@@ -536,7 +536,7 @@ private final class ChatPreviewRowContent {
         surface.updateTextPreview(model: model, frame: bounds)
         surface.view.onEmit = { [weak item] event, _ in
             guard event == "openReply", let item, let message = item.message else { return }
-            item.chatInteraction.focusInputField()
+            item.chatInteraction.returnFocusToInput()
             ChatHistoryRowActions.openReplyMessage(message, interaction: item.chatInteraction)
         }
         if replySurface == nil {

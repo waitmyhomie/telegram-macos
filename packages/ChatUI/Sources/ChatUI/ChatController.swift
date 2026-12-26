@@ -916,7 +916,7 @@ public final class ChatController<Context: AccountContextProtocol>: LoomPageSess
             guard let self else { return }
             self.applyCaptureExclusionIfNeeded()
             if self.genericView.view.window === self.context.window, self.navigationController?.controller === self.page, !LoomModals.has(in: self.context.window), !self.hasCaretInOtherField {
-                _ = self.context.window.makeFirstResponder(self.firstResponder())
+                self.chatInteraction.returnFocusToInput()
             }
         }
 
