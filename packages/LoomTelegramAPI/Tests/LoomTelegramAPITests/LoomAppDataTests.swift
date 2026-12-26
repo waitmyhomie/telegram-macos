@@ -1038,8 +1038,8 @@ final class LoomAppDataTests: XCTestCase {
         XCTAssertEqual(libraries.callPure("rtmp.credential", [firstRef, "stream-key"]), "first")
         groupRuntime.handle("applySettings")
         drainMainQueue(passes: 6)
-        XCTAssertEqual(backend.written, [["rtmp.revokeGroupKey", "room"], ["calls.endGroup", "room"]])
-        backend.emitters["rtmp.groupCredentials|room"]?(LoomAppDataUpdate(["url": "url", "key": "other"]))
+        XCTAssertEqual(backend.written, [["rtmp.revokeGroupKey"], ["calls.endGroup"]])
+        backend.emitters["rtmp.groupCredentials"]?(LoomAppDataUpdate(["url": "url", "key": "other"]))
         let secondRef = try reference(groupRuntime, "stream")
         XCTAssertEqual(libraries.callPure("rtmp.credential", [firstRef, "stream-key"]), "")
         XCTAssertEqual(libraries.callPure("rtmp.credential", [secondRef, "stream-key"]), "other")
@@ -1363,7 +1363,7 @@ final class LoomAppDataTests: XCTestCase {
             (.topics, [["peer": "bad", "generation": 0]]), (.discovery, ["a", "accounts"]),
             (.searchCommunity, [true, "", "", false, -1, "chats", "all"]), (.starsInvoice, ["5"]), (.premiumOptions, ["5"]), (.auction, [0]),
             (.starsRevenue, ["x"]), (.limitUsage, ["pinned", -1]), (.displayAs, ["invalid"]),
-            (.room, ["call", -1]), (.storyMentions, ["editor", 1]), (.viewers, ["list", "hidden", "", ""]),
+            (.room, [-1]), (.storyMentions, ["editor", 1]), (.viewers, ["list", "hidden", "", ""]),
             (.albumStories, [""]), (.articleTables, ["page", 500]), (.articleAudio, [""]),
             (.agentModels, ["", "", .null, 1]), (.agentModels, ["p", "", 4, 1]), (.agentProviders, [-1]),
             (.linkPreview, ["draft", ""]), (.pollTimeline, [42, 0]), (.callInputLevel, [1]),
@@ -1560,7 +1560,7 @@ final class LoomAppDataTests: XCTestCase {
             (.controlDownload, ["d1", "delete"]), (.filterInventory, [["unique": true]]), (.sortInventory, ["invalid"]),
             (.reorderSaved, [["5", "5"]]), (.deleteSaved, ["bad"]), (.changeCommunityLink, ["invalid", .null]), (.payStars, [123]),
             (.loadPollVoters, [42, 0, "AQ=="]), (.copyPollText, [42, 9, ""]), (.loadCommonGroups, ["invalid"]),
-            (.roomSetVolume, ["call", "12", .int(Int.max), false]), (.setMainTab, ["", "music"]), (.launchWebApp, [""]),
+            (.roomSetVolume, ["12", .int(Int.max), false]), (.setMainTab, ["", "music"]), (.launchWebApp, [""]),
             (.setSponsoredEnabled, ["false"]), (.cancelSharedMedia, ["files", "m1", 1]), (.fetchSharedMedia, ["files", ""]), (.enableSensitiveMedia, [""]),
             (.savedVote, [1, ["bad option"], true]), (.pollsPage, ["invalid"]),
             (.mediaDeleteStories, ["page", [4, 5], ""]), (.mediaDeleteAlbum, ["page", 9, ""]),
@@ -1572,7 +1572,7 @@ final class LoomAppDataTests: XCTestCase {
             (.postStory, ["draft", "submitted", ["sendAs": "", "selected": "contacts", "screenshots": false, "pin": true, "audiences": ["everyone": [], "contacts": ["invalid"], "friends": [], "selected": []]], "", [], 24, ["1"]]),
             (.setArticleSerif, [1]), (.deleteRecentCalls, [[1], true]),
             (.removeMember, ["group", "invalid", "failed"]), (.refreshMemberStories, ["group", ["invalid"]]),
-            (.setInputMode, ["room", "unknown"]), (.recordGroup, ["room", true, .null, "no"]),
+            (.setInputMode, ["unknown"]), (.recordGroup, [true, .null, "no"]),
             (.rateCall, ["", 3, "", false, true]), (.rateCall, ["id", 3, "", false, "yes"]),
             (.loadPollTimeline, [42, .int(Int.max)]), (.resetNetworkUsage, [true]),
             (.setCallDevice, ["unknown", "usb"]), (.setCallDevice, ["camera", .null]),
@@ -1703,7 +1703,7 @@ final class LoomAppDataTests: XCTestCase {
             (.joinFolderInvite, [["bad"]]), (.removeLink, [""]), (.editLink, ["Lab", []]), (.deleteLink, ["unrelated"]),
             (.createChannel, ["", "", ""]), (.createGroup, ["Team", ["9"], -1, "", false, false]), (.createGroup, ["Team", ["9"], .null, "", true, false]),
             (.submitBid, [0]), (.acquiredGifts, [-1]), (.sendGiftOffer, ["42", "", ["currency": "XTR", "amount": 250, "duration": 86400]]),
-            (.roomRemoveParticipant, ["call", "invalid"]), (.reportSponsored, ["", .null]), (.reportSponsored, ["YQ==", 1]),
+            (.roomRemoveParticipant, ["invalid"]), (.reportSponsored, ["", .null]), (.reportSponsored, ["YQ==", 1]),
             (.saveSharedMedia, ["photos", "", 720]), (.blockedAudience, [""]), (.saveAudience, ["draft", "blocked", ["42", "bad"]]),
             (.configureAgent, ["p", "effort", "invalid"]),
             (.connectAgent, ["", "fixture"]), (.connectAgent, ["provider", ""]), (.connectAgent, ["provider", .string(String(repeating: "x", count: 4097))]),

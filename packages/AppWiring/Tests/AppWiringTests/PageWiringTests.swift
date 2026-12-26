@@ -26,6 +26,7 @@ import SceneEffects
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
+import TelegramEngineBackend
 import TelegramHelpers
 import TelegramMediaResources
 import TelegramTheme
@@ -77,8 +78,7 @@ final class PageWiringTests: WiringTestCase {
     func testGroupCallsAndFeaturesAreConnectedForEveryApp() {
         AppHooks.install { nil }
         XCTAssertTrue(AppActions.isRegistered(.featureShowSavedToDownloads))
-        XCTAssertNotNil(GroupCallScreenUIHooks.shared.callRoom)
-        XCTAssertNotNil(GroupCallScreenUIHooks.shared.settingsSession)
+        XCTAssertTrue(GroupCallRoom.self is any LoomPageBackend.Type && GroupCallSettingsInput.self is any LoomPageBackend.Type)
         XCTAssertNil(GroupCallScreenUIHooks.shared.findRichInput(LoomHostView(frame: .zero), "missing"))
         XCTAssertFalse(FeatureNavigationHooks.shared.hasFeatureModal(.previewSender, nil))
     }

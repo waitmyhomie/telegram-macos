@@ -273,5 +273,4 @@ public extension LoomReadRequest {
 
 public extension LoomActionRequest {
     func perform<T>(_ body: (String, [Value], LoomCall) -> T, _ call: LoomCall) -> T { body(operation.rawValue, values, call) }
-    func performRoom(_ body: (String, [Value]) -> Void) { body(String(operation.rawValue.dropFirst(6)), Array(values.dropFirst())) }
 }

@@ -36,8 +36,6 @@ public protocol GroupCallDesktopCapturerPicker: AnyObject {
 }
 
 public struct GroupCallScreenUIHooks {
-    public var callRoom: ((any AccountContextProtocol) -> GroupCallRoom.Register?)?
-    public var settingsSession: ((any AccountContextProtocol, GroupCallSettingsInput) -> (key: String, close: () -> Void)?)?
     public var forceUpdateStatusBarIconByDockTile: (any SharedAccountContextProtocol) -> Void = { _ in }
     public var getCrossAccountGroupCall: (any SharedAccountContextProtocol) -> GroupCallContext? = { _ in nil }
     public var updateCurrentGroupCallValue: (any SharedAccountContextProtocol, GroupCallContext?) -> Void = { _, _ in }

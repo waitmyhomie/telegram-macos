@@ -43,6 +43,7 @@
   "AppWiring -> LoomPlugins": "The wiring that the Mac app and TelegramHost share (#1244): it alone may see every package, and only the two apps link it",
   "TelegramStart -> AppUpdates": "Installs the updates of the app's own folder, as the app target does on the Mac",
   "TelegramStart -> AppWiring": "Links the wiring it shares with the Mac app (#1244)",
+  "GroupCallScreenUI -> TelegramEngineBackend": "The group call window and its settings answer their own requests instead of through tables of the account backend",
   "CallsUI -> TelegramScreenBackend": "Opens the shared people picker itself instead of through a closure of the Mac app",
   "ChatUI -> TelegramEngineBackend": "Reads its account data itself instead of through a copy of the same closures in every app",
   "ChatCore -> TelegramScreenBackend": "Opens the shared people picker itself instead of through a closure of the Mac app",
