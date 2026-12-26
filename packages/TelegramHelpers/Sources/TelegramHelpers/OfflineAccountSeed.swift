@@ -143,6 +143,37 @@ public enum OfflineAccountSeed {
             add("", media: [TelegramMediaMap(latitude: 48.8584, longitude: 2.2945, heading: nil, accuracyRadius: nil, venue: MapVenue(title: "Eiffel Tower", address: "Champ de Mars, Paris", provider: nil, id: nil, type: nil))], tags: [], incoming: false)
         }
         add("That's all", media: [], tags: [], incoming: false)
+        let picture = storyPicture(items[0])
+        let first = "https://example.org/ridge"
+        let second = "https://example.org/harbour"
+        let destination = MediaId(namespace: Namespaces.Media.CloudWebpage, id: 88002)
+        func post(_ url: String, _ id: MediaId, _ title: String, _ blocks: [InstantPageBlock]) {
+            let article = InstantPage(blocks: [.title(.plain(title))] + blocks, media: [picture.imageId: EngineMedia(picture)], isComplete: true, rtl: false, url: url, views: nil)
+            let content = TelegramMediaWebpageLoadedContent(url: url, displayUrl: url, hash: 0, type: "article", websiteName: "Field Notes", title: title, text: "A walk along the coast in late September.", embedUrl: nil, embedType: nil, embedSize: nil, duration: nil, author: nil, isMediaLargeByDefault: true, imageIsVideoCover: false, image: picture, file: nil, story: nil, attributes: [], instantPage: article)
+            add(url, media: [TelegramMediaWebpage(webpageId: id, content: .Loaded(content))], tags: [.webPage], incoming: true)
+        }
+        post(second, destination, "The harbour at dusk", [.paragraph(.plain("The last ferry left the pier as the lighthouse came on."))])
+        var route: [InstantPageBlock] = [
+            .paragraph(.url(text: .plain("Jump to the shelter"), url: first + "#part%202", webpageId: nil)),
+            .paragraph(.url(text: .plain("See the final tide reading"), url: first + "#tide", webpageId: nil)),
+            .image(id: picture.imageId, caption: InstantPageCaption(text: .plain("First light"), credit: .empty), url: nil, webpageId: nil, spoiler: false),
+            .list(items: [.text(.plain("Carry water"), nil, nil), .text(.plain("Check the tide"), nil, nil)], ordered: false),
+            .blockQuote(blocks: [.paragraph(.plain("Keep the sea on your left."))], caption: .empty, collapsed: nil),
+            .preformatted(text: .plain("distance = speed * time"), language: nil)
+        ]
+        for mile in 1...36 {
+            if mile % 12 == 1 { route.append(.header(.plain("Compass needle at mile \(mile)"))) }
+            route.append(.paragraph(.plain("Mile \(mile). The trail rises above the shingle beach and follows the old wall. From the bend you can see the fishing boats returning across the bay and the narrow path down to the shore.")))
+        }
+        route.append(.details(title: .plain("Shelter notes"), blocks: [.anchor("part 2"), .header(.plain("The stone shelter")), .paragraph(.url(text: .plain("Read the harbour story"), url: second, webpageId: destination))], expanded: false))
+        let rows = (1...60).map { index -> InstantPageTableRow in
+            let label = RichText.plain("Reading \(index) at the pier")
+            let value = index == 58 ? RichText.anchor(text: label, name: "tide") : label
+            return InstantPageTableRow(cells: [InstantPageTableCell(text: value, header: false, alignment: .left, verticalAlignment: .top, colspan: 1, rowspan: 1)])
+        }
+        route.append(.table(title: .plain("Tide log"), rows: rows, bordered: true, striped: true, compact: false))
+        route.append(.paragraph(.plain("End of the coastal walk.")))
+        post(first, MediaId(namespace: Namespaces.Media.CloudWebpage, id: 88001), "Walking the coastal ridge", route)
         let _ = transaction.addMessages(messages, location: .UpperHistoryBlock)
         transaction.closeHistoryRange(peerId: friendId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... Int32.max)
         if ProcessInfo.processInfo.environment["TG_OFFLINE_SEED_SEARCH"] == "1", let entry = CodableEntry(RecentPeerItem(rating: 0.0)) {
