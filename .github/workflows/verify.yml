@@ -43,6 +43,19 @@ jobs:
       - name: Linux libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q xvfb xauth imagemagick xdotool libasound2-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang-18 lld-18 lld llvm-18 cmake ninja-build meson gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
+      - name: Converter of strings
+        run: |
+          if ! command -v plutil; then
+            f="$(find "$(dirname "$(realpath "$(command -v swift)")")" /usr/share/swift /opt -name plutil -type f 2>/dev/null | head -1)"
+            if [ -n "$f" ]; then dirname "$f" >> "$GITHUB_PATH"; echo "FACT plutil at $f"
+            else
+              mkdir -p "$RUNNER_TEMP/bin"; printf '#!/bin/sh\n[ "$1 $2 $3" = "-convert binary1 -o" ] && exec cp "$5" "$4"\nexit 1\n' > "$RUNNER_TEMP/bin/plutil"; chmod +x "$RUNNER_TEMP/bin/plutil"
+              echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"; echo "FACT plutil copies the text file"
+            fi
+          fi
+          gh run download 51941423495 -R "$GITHUB_REPOSITORY" -n calls-linux -D /tmp/ivcalls
+          nm -D /tmp/ivcalls/lib/libcall_engine.so | grep call_engine_next_decoder_message
+        env: { GH_TOKEN: '${{ github.token }}' }
       - name: Sources
         run: |
           git config --global url."https://github.com/".insteadOf "git@github.com:"
@@ -82,7 +95,6 @@ jobs:
       - name: Link dependencies
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          gh run download 51873714632 -R "$GITHUB_REPOSITORY" -n calls-linux -D /tmp/ivcalls
           cp -r /tmp/ivcalls/. "$CALLS/"
           mkdir -p core-xprojects/calls/build/x64
           cp -r /tmp/ivcalls/. core-xprojects/calls/build/x64/
@@ -93,7 +105,7 @@ jobs:
         run: |
           set +e +o pipefail
           export CC=clang-18 CXX=clang++-18
-          for n in 1 2 3; do
+          for n in 1 2; do
             python3 -B packages/TelegramHost/build.py --engine "$TELEGRAM_ENGINE" > app.log 2>&1; r=$?
             sed 's/\x1b\[[0-9;]*m//g' app.log | grep -aE "error: |fatal|Build complete|cannot be accessed" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
             [ $r = 0 ] && break
