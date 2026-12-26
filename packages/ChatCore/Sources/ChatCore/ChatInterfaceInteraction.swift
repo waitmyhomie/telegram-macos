@@ -517,6 +517,14 @@ public final class ChatInteraction {
             forwardSelection.reset()
         }
         if changesChat || oldValue.interfaceState.editState?.message.id != presentation.interfaceState.editState?.message.id {
+            #if os(Android)
+            if !changesChat, let id = pendingKeyboardEdit, newValue.interfaceState.editState?.message.id == id {
+                DispatchQueue.main.async { [weak self] in
+                    if self?.presentation.interfaceState.editState?.message.id == id { self?.requestKeyboard() }
+                }
+            }
+            pendingKeyboardEdit = nil
+            #endif
             mediaEditSessionId = UUID()
             mediaEditSubmissionId = nil
             mediaReplacementId = nil
@@ -541,7 +549,24 @@ public final class ChatInteraction {
         }
     }
     
+    #if os(Android)
+    private func requestKeyboard() {
+        guard let editor = context.window.focusTarget as? LoomView, !editor.opensKeyboardOnFocus else { return }
+        editor.keyboardRequested = true
+    }
+
+    public var setupReplyMessage: (Message?, EngineMessageReplySubject?) -> Void = { _, _ in } {
+        didSet {
+            let reply = setupReplyMessage
+            setupReplyMessage = { [weak self] message, subject in
+                reply(message, subject)
+                if let subject, self?.presentation.interfaceState.replyMessageId == subject { self?.requestKeyboard() }
+            }
+        }
+    }
+    #else
     public var setupReplyMessage: (Message?, EngineMessageReplySubject?) -> Void = { _, _ in}
+    #endif
     public var deleteMessages: ([MessageId], (() -> ModalMorphRegion?)?) -> Void = {_, _ in }
     public var forwardMessages: ([Message]) -> Void = {_ in}
     public var presentForwardingPicker: (([Message], AnalyticsContext, AnalyticsFlows.ChatForwardPicker.EntryPoint?, AnalyticsForwardPickerJourney?) -> Void)?
@@ -672,7 +697,24 @@ public final class ChatInteraction {
         }
         openInfoObserved(peerId, toChat, postId, action, analyticsContext: origin)
     }
+    #if os(Android)
+    private var pendingKeyboardEdit: MessageId?
+    public var beginEditingMessage: (Message?) -> Void = { _ in } {
+        didSet {
+            let edit = beginEditingMessage
+            beginEditingMessage = { [weak self] message in
+                self?.pendingKeyboardEdit = message?.id
+                edit(message)
+                if let id = self?.pendingKeyboardEdit, self?.presentation.interfaceState.editState?.message.id == id {
+                    self?.pendingKeyboardEdit = nil
+                    self?.requestKeyboard()
+                }
+            }
+        }
+    }
+    #else
     public var beginEditingMessage:(Message?) -> Void = {_ in}
+    #endif
     public var requestMessageActionCallback:(MessageId, Bool, (requiresPassword: Bool, data: MemoryBuffer)?) -> Void = {_,_,_  in}
     public var inlineAudioPlayer:(APController) -> Void = {_ in}
     public var movePeerToInput:(Peer) -> Void = {_ in}
