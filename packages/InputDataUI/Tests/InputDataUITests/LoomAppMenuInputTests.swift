@@ -29,6 +29,7 @@ final class LoomAppMenuInputTests: XCTestCase {
         var received: [String] = []
         window.set(.Delete, nil, with: owner) { _ in received.append("delete"); return .invoked }
         window.set(.Tab, nil, with: owner, priority: .high) { _ in received.append("tab"); return .invoked }
+        window.set(.Tab, .control, with: owner, priority: .supreme) { _ in received.append("control-tab"); return .invoked }
         window.set(.DownArrow, .command, with: owner) { _ in received.append("command-down"); return .invoked }
         let openingEvent = UITestBootstrap.event(.rightMouseDown, in: window, at: CGPoint(x: 100, y: 180))
         for mode in [LoomMenuPresenter.AppearMode.click, .hover] {
@@ -39,9 +40,9 @@ final class LoomAppMenuInputTests: XCTestCase {
             XCTAssertTrue(menu.isShown)
             UITestBootstrap.press(.Delete, "\u{7f}", in: window)
             UITestBootstrap.press(.Delete, "\u{7f}", .option, in: window)
-            UITestBootstrap.press(.Tab, "\t", in: window)
+            [[], .shift, .control].forEach { UITestBootstrap.press(.Tab, "\t", $0, in: window) }
             UITestBootstrap.press(.DownArrow, "\u{f701}", .command, in: window)
-            XCTAssertEqual(received, ["command-down"])
+            XCTAssertEqual(received, ["control-tab", "command-down"])
             XCTAssertTrue(menu.isShown)
             UITestBootstrap.press(.DownArrow, "\u{f701}", in: window)
             UITestBootstrap.press(.Return, "\r", in: window)
@@ -54,7 +55,7 @@ final class LoomAppMenuInputTests: XCTestCase {
             XCTAssertEqual(pickCount, 1)
             UITestBootstrap.press(.Delete, "\u{7f}", .option, in: window)
             UITestBootstrap.press(.Tab, "\t", in: window)
-            XCTAssertEqual(received, ["command-down", "delete", "tab"])
+            XCTAssertEqual(received, ["control-tab", "command-down", "delete", "tab"])
             received.removeAll()
         }
         window.copyhandler = { received.append("parent-copy") }
