@@ -1,7 +1,7 @@
 name: Verify packages
 on:
   push:
-    branches: [call-hooks-check]
+    branches: [call-hooks-win-bbf002c]
 permissions:
   contents: read
   actions: read
@@ -14,11 +14,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, package: TelegramCallsCore, args: "", from: "" }
-          - { os: ubuntu-24.04, package: CallsUI, args: "", from: "" }
-          - { os: ubuntu-24.04, package: GroupCallScreenUI, args: "", from: "" }
-          - { os: ubuntu-24.04, package: AppWiring, args: "", from: "" }
-          - { os: ubuntu-24.04, package: TelegramHost, args: "", from: "" }
           - { os: windows-2025, package: CallsUI, args: "OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1", from: "" }
           - { os: windows-2025, package: AppWiring, args: "OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1", from: "" }
     runs-on: ${{ matrix.os }}
@@ -62,10 +57,6 @@ jobs:
           git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
       - name: More sources
         run: git submodule update --init --depth 1 -- third-party/widget-sandbox third-party/twidget submodules/libprisma submodules/tlottie
-      - if: runner.os == 'Windows'
-        run: |
-          P=https://raw.githubusercontent.com/lexeler/telegram-macos/2bb2d1e87e4991106aff6a5d4efeceea6515339c/patches
-          curl -fsSL "$P/widget-sandbox-windows.patch" -o w.patch; git -C third-party/widget-sandbox apply --ignore-whitespace "$PWD/w.patch" && echo "FACT patched"
       - if: matrix.package == 'AppWiring'
         run: sed -i '/solarTimes(52.5, 13.4).asRecord/d' packages/AppWiring/Tests/AppWiringTests/SettingsWiringTests.swift
       - name: Engine
