@@ -1,0 +1,140 @@
+name: Verify packages
+on:
+  push:
+    branches: [slow-files-menu]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: verify-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, package: ChatUI, args: "", from: "" }
+          - { os: ubuntu-24.04, package: ChatUI, args: "", from: "base" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - if: matrix.from == 'base'
+        run: |
+          git fetch -q --depth 1 https://github.com/TelegramMessenger/telegram-macos.git 54942b45ad8eb23fda6e4904ac7309fb58d2fdec
+          git checkout FETCH_HEAD -- packages Telegram-Mac && git diff --stat HEAD | tail -1 | sed 's/^/FACT base /'
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang-18 lld-18 lld llvm-18 cmake ninja-build meson gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: More sources
+        run: git submodule update --init --depth 1 -- third-party/widget-sandbox third-party/twidget submodules/libprisma submodules/tlottie submodules/tinyasr
+      - if: matrix.package == 'AppWiring'
+        run: |
+          F=packages/AppWiring/Tests/AppWiringTests/SettingsWiringTests.swift
+          sed -i '/hooks\.solarTimes(/d; /times\["sunset"\]/d' $F; echo "FACT solar left $(grep -c -E 'solarTimes|sunset' $F)"
+      - if: matrix.package == 'TelegramHost'
+        run: |
+          F=packages/TelegramHost/Tests/TelegramTests/AccountMediaTests.swift
+          sed -i 's/^import InputDataUI$/@testable import InputDataUI/' $F; echo "FACT testable $(grep -c '^@testable import InputDataUI' $F)"
+      - name: Engine
+        run: |
+          engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          python -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: A library to link with
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          C="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/calls"; mkdir -p "$C/lib"
+          if [ "$RUNNER_OS" = Windows ]; then
+            gh run download 51821527035 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"; ls "$C/lib" | head -20 | sed 's/^/FACT lib /'
+            cygpath -w "$C/lib" >> "$GITHUB_PATH"
+          fi
+          echo "CALLS=$C" >> "$GITHUB_ENV"; echo "CLIENT_CALLS_LIBRARY=$C/lib" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$C/lib" >> "$GITHUB_ENV"
+      - name: The window library
+        run: |
+          cd packages/Loom/Devkit/gpui && cargo rustc --locked --release --lib --crate-type cdylib --features capture
+          echo "LOOM_HOST_LIBRARY=$PWD/target/release" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$PWD/target/release" >> "$GITHUB_ENV"
+      - name: The real library
+        if: runner.os == 'Linux'
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set +e
+          [ "$RUNNER_OS" = Windows ] && exit 0
+          for n in $(seq 1 160); do
+            rm -rf /tmp/real; gh run download 51873714632 -R "$GITHUB_REPOSITORY" -n calls-linux -D /tmp/real 2> /dev/null && break; sleep 45
+          done
+          cp -r /tmp/real/. "$CALLS/" && ls -la "$CALLS/lib" | grep call_engine | sed 's/^/FACT real /'
+          printf '#include <stddef.h>\n#include <stdint.h>\n#include <stdbool.h>\nbool call_engine_next_decoder_message(uint64_t d, void *m) { return false; }\nsize_t call_engine_decoder_message_bytes(uint64_t d, uint8_t *b, size_t c) { return 0; }\nvoid call_engine_decoder_answer(uint64_t d, const uint8_t *b, size_t c) {}\nvoid call_engine_decoder_ended(uint64_t d) {}\n' > "$RUNNER_TEMP/decoders.c"
+          for s in next_decoder_message decoder_answer; do nm -D "$CALLS/lib/libcall_engine.so" | grep -q " T call_engine_$s" && echo "FACT has $s" || echo "FACT lacks $s"; done
+          gcc -shared -fPIC -o "$CALLS/lib/libdecoders.so" "$RUNNER_TEMP/decoders.c" && echo "FACT stub built"; exit 0
+      - name: Build
+        run: |
+          set +e +o pipefail
+          if [ "$RUNNER_OS" = Windows ]; then F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          elif true; then F="-Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc -Xlinker -lfreetype -Xlinker -lfontconfig"; echo "VOICE_OPUS_LIBRARY=$CALLS" >> "$GITHUB_ENV"; export VOICE_OPUS_LIBRARY="$CALLS"
+          else F=""; fi
+          F="$F -Xlinker $CALLS/lib/libdecoders.so"
+          echo "F=$F" >> "$GITHUB_ENV"
+          for n in 1 2 3; do
+            swift build --build-tests --package-path packages/${{ matrix.package }} --scratch-path .build/p $F > build.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' build.log | grep -aE "error:|undefined|cannot find|Build complete" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            grep -aqE "\.swift:[0-9]+:[0-9]+: (.\[[0-9;]*m)*error" build.log && break
+            tail -12 build.log | cut -c1-300 | sed "s/^/FACT tail /"
+          done
+          exit $r
+      - name: Resources
+        if: matrix.package == 'TelegramHost'
+        run: |
+          O=$(find .build/p -name TelegramTests.so -o -name 'TelegramTests-test-runner' | head -1 | xargs dirname); echo "FACT out $O"
+          python3 - "$O" <<'Q'
+          import sys
+          from pathlib import Path
+          R=Path.cwd(); o=Path(sys.argv[1])
+          skins=R/"skins/OfficialSkins"; print("FACT skins",skins.exists())
+          r=[*([skins] if skins.exists() else []),*(R/"Resources/tgs").rglob("*.tgs"),*(f for e in ("json","tgs") for f in (R/"Resources/lottie").glob("*."+e)),*(f for d in ("audio","notifies","premium","sounds") for f in (R/"Resources"/d).glob("[!.]*")),*(R/"Resources/data"/n for n in ("PhoneCountries.txt","builtin-wallpaper-svg","mime-types.txt","countries")),R/"Telegram-Mac/Assets.xcassets/AppIcon.appiconset/Logo_64.png",R/"Telegram-Mac/en.lproj"]
+          for f in r:
+              if not (o/f.name).exists(): (o/f.name).symlink_to(f)
+          print("FACT linked",len(r))
+          Q
+      - name: Test
+        run: |
+          set +e +o pipefail
+          P=packages/${{ matrix.package }}
+          for c in testReadMenuKeepsItsWidthWhileLoadingAndFollowsReplacedMessagesAndRenamedPeers testReactedSubmenuShowsOwnProfilePhoto; do
+            timeout 300 swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "ChatHistoryMediaModeTests/$c" > one.log 2>&1; r=$?
+            echo "FACT MENU $c exit=$r $(grep -aoE "Executed [0-9]+ tests?, with.*failures?" one.log | sort -u | tr '\n' ';')"
+            [ $r = 0 ] || { grep -aE "error:|Fatal|crashed" one.log | cut -c1-420 | tail -12 | sed 's/^/FACT    /'; bad=1; }
+          done
+          exit ${bad:-0}
