@@ -356,7 +356,7 @@ private final class FullExportRun {
 
         if !isCancelled, settings.sections.contains(.sessions), let sessionsSignal = sessionsSignal {
             emitStage(.sessions, chatCount: chatCount)
-            let sessions = gatherSessions(sessionsSignal)
+            let sessions = loaded(sessionsSignal, isLoading: { $0.isLoadingMore })?.sessions ?? []
             if overview != nil {
                 let entries = sessions.map { session -> ExportListEntry in
                     let appTitle = [session.appName, session.appVersion].filter { !$0.isEmpty }.joined(separator: " ")
@@ -393,7 +393,7 @@ private final class FullExportRun {
             ])
 
             if let webSessionsSignal = webSessionsSignal {
-                let webSessions = gatherWebSessions(webSessionsSignal)
+                let webSessions = loaded(webSessionsSignal, isLoading: { $0.isLoadingMore })?.sessions ?? []
                 if overview != nil, !webSessions.isEmpty {
                     let entries = webSessions.map { session -> ExportListEntry in
                         var info: [String] = []
@@ -618,12 +618,8 @@ private final class FullExportRun {
         return files.save(data, as: fileName, in: "avatars", of: baseURL)
     }
 
-    private func gatherSessions(_ signal: Signal<ActiveSessionsContextState, NoError>) -> [RecentAccountSession] {
-        let ready = signal |> filter { !$0.isLoadingMore } |> take(1)
-        guard let state = blockingFirst(ready, timeout: 30.0) else {
-            return []
-        }
-        return state.sessions
+    private func loaded<State>(_ signal: Signal<State, NoError>, isLoading: @escaping (State) -> Bool) -> State? {
+        blockingFirst(signal |> filter { !isLoading($0) } |> take(1), timeout: 30.0)
     }
 
     // MARK: - Chat enumeration
@@ -820,14 +816,6 @@ private final class FullExportRun {
             result.append(FrequentContact(name: name, category: category, rating: rating, colorIndex: colorIndexFor(peer.id), initials: initialsFor(name), photoSrc: photoSrc))
         }
         return result
-    }
-
-    private func gatherWebSessions(_ signal: Signal<WebSessionsContextState, NoError>) -> [WebAuthorization] {
-        let ready = signal |> filter { !$0.isLoadingMore } |> take(1)
-        guard let state = blockingFirst(ready, timeout: 30.0) else {
-            return []
-        }
-        return state.sessions
     }
 
     // MARK: - Helpers

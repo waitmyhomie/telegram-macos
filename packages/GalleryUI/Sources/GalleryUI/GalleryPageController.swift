@@ -560,6 +560,7 @@ public final class GalleryPageController: PageStripSource {
                 magnifyDisposable.set(controllerView.magnifyUpdaterValue.start(next: { [weak self] value in
                     self?.captionPanel?.view.isHidden = value > 1.0
                     self?.livePhotoButton?.view.isHidden = value > 1.0
+                    (self?.selectedMagnifyView?.contentView as? SVideoView)?.refreshCaptions()
                 }))
             }
         }
@@ -578,10 +579,6 @@ public final class GalleryPageController: PageStripSource {
         } else if let panel {
             panel.view.removeFromSuperview()
             panel.clear()
-        }
-
-        if let video = item as? MGalleryVideoItem, let player = video.singleView() as? SVideoView {
-            player.messageCaption = nextHasCaption ? panel : nil
         }
 
         if let photo = item.publicPhoto {
@@ -610,6 +607,9 @@ public final class GalleryPageController: PageStripSource {
         }
         GalleryControlsOverlayLayout.place(badge: publicPhotoBadge?.view, caption: nextHasCaption ? panel?.view : nil,
                                            in: pager, above: controlsView, isPhotoCaption: item.photoCaption != nil, sponsored: adButton, policy: interactionPolicy)
+        if let video = item as? MGalleryVideoItem, let player = video.singleView() as? SVideoView {
+            player.messageCaption = nextHasCaption ? panel : nil
+        }
 
         if let item = item as? MGalleryPhotoItem, item.isLivePhoto {
             if livePhotoButton == nil, let badge = GalleryLivePhotoBadge(context: item.context) {
