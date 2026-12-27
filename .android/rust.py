@@ -7,3 +7,4 @@ h='packages/Loom/Devkit/android/host/'
 edit(h+'Cargo.toml',lambda s:s.replace('[dependencies]\n','[dependencies]\ntelegram-rust = { path = "'+str(Path('rust/app').resolve())+'" }\n',1))
 edit(h+'src/lib.rs',lambda s:s+'\npub use telegram_rust;\n')
 edit('packages/TelegramHost/Android/build.sh',lambda s:s.replace('build --release --locked -p loomhost','build --release -p loomhost'))
+edit('packages/WebAppUI/Sources/MiniAppSecurity/MiniAppBridgeRules.swift',lambda s:s.replace('miniAppBoolClass !== miniAppNumClass','ObjectIdentifier(miniAppBoolClass) != ObjectIdentifier(miniAppNumClass)').replace('type(of: n) === miniAppBoolClass','ObjectIdentifier(type(of: n)) == ObjectIdentifier(miniAppBoolClass)'))
