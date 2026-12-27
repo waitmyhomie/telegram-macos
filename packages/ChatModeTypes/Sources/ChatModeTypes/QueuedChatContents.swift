@@ -34,7 +34,6 @@ public final class QueuedChatContents<Editor: QueuedChatEditor>: ChatCustomConte
 
     public var historyView: Signal<(MessageHistoryView, ViewUpdateType), NoError> {
         editor.signalWith { editor, subscriber in
-            if let view = editor.history.view { subscriber.putNext((view, .Initial)) }
             return editor.history.updates.signal().start(next: subscriber.putNext)
         }
     }
