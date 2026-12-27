@@ -1,0 +1,33 @@
+name: Look at the editors on Windows
+on:
+  push:
+    branches: [setup-chat-look]
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { side: before, run: 52041511319 }
+          - { side: after, run: 52041517712 }
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: 'D:/app', run-id: '${{ matrix.run }}', github-token: '${{ github.token }}' }
+      - run: |
+          set +e +o pipefail
+          python -m pip install -q pillow
+          true
+          PYTHONUTF8=1 python look.py D:/app/Telegram.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'shots-${{ matrix.side }}', path: out }
