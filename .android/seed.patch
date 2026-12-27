@@ -1,0 +1,22 @@
+diff --git a/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift b/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift
+index e11ad3fff..46703c1a9 100644
+--- a/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift
++++ b/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift
+@@ -184,12 +184,15 @@ public enum OfflineAccountSeed {
+         let words = "The samples are ready and the rig works again, so come over when you have a minute and bring the notes from last week".split(separator: " ")
+         let peers = (0 ..< count).map { user(PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(7_780_000 + Int64($0))), String(words[$0 % 23]).capitalized, "Number \($0)") }
+         func line(_ index: Int, from author: PeerId, in chat: PeerId, id: Int, date: Int) -> StoreMessage {
+-            StoreMessage(id: MessageId(peerId: chat, namespace: Namespaces.Message.Cloud, id: Int32(id)), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: timestamp - Int32(date), flags: author == selfId ? [] : [.Incoming], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: author, text: words.prefix(3 + index * 7 % 21).joined(separator: " "), attributes: [], media: [])
++            let origin = MessageId(peerId: chat, namespace: Namespaces.Message.Cloud, id: 740)
++            let replies: [MessageAttribute] = id == 1000 ? [ReplyMessageAttribute(messageId: origin, threadMessageId: nil, quote: nil, isQuote: false, innerSubject: nil)] : []
++            return StoreMessage(id: MessageId(peerId: chat, namespace: Namespaces.Message.Cloud, id: Int32(id)), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: timestamp - Int32(date), flags: author == selfId ? [] : [.Incoming], tags: id == 720 ? .pinned : [], globalTags: [], localTags: [], forwardInfo: nil, authorId: author, text: words.prefix(3 + index * 7 % 21).joined(separator: " "), attributes: replies, media: [])
+         }
+         transaction.updatePeersInternal(peers, update: { _, updated in updated })
+         peers.forEach { transaction.updatePeerChatListInclusion($0.id, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: nil)) }
++        defer { peers.first.map { transaction.closeHistoryRange(peerId: $0.id, threadId: nil, namespace: Namespaces.Message.Cloud, space: .tag(.pinned), range: 1 ... Int32.max) } }
+         defer { peers.forEach { transaction.closeHistoryRange(peerId: $0.id, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... Int32.max) } }
+-        _ = transaction.addMessages(peers.enumerated().map { line($0, from: $1.id, in: $1.id, id: 1, date: $0 * 60) }, location: .UpperHistoryBlock)
++        _ = transaction.addMessages(peers.enumerated().dropFirst().map { line($0, from: $1.id, in: $1.id, id: 1, date: $0 * 60) }, location: .UpperHistoryBlock)
+         guard let long = peers.first else { return }
+         _ = transaction.addMessages((2 ... 1000).map { line($0, from: $0 % 3 == 0 ? selfId : long.id, in: long.id, id: $0, date: (1000 - $0) * 30) }, location: .UpperHistoryBlock)
+     }
