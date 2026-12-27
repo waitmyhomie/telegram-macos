@@ -277,7 +277,7 @@ final class ShareHost: LoomBoundLibrary, LoomPageBackend {
 
     private func confirmPayment<Outcome>(_ prices: [PeerId: StarsAmount], comment: ChatTextInputState, origin: AnalyticsContext, balance: Int64?, cancelled: Outcome, perform: @escaping ([PeerId: StarsAmount]) -> Signal<Outcome, String>) -> Signal<Outcome, String> {
         let perMessage = prices.values.reduce(Int64(0)) { $0 + $1.value }
-        let count = (share as? ShareDeliveryProviding)?.outgoingMessageCount(comment: comment) ?? (share.messagesCount + (comment.inputText.isEmpty ? 0 : 1))
+        let count = (share as? ShareDeliveryProviding)?.outgoingMessageCount(comment: comment) ?? (share.messagesCount + commentCount(comment))
         guard perMessage > 0, count > 0 else { return perform(prices) }
         let total = perMessage * Int64(count)
         guard let runtime = screen?.loomView?.runtime, runtime.handle("paymentQuote", [.int(prices.count), .int(Int(total)), .int(count)]),

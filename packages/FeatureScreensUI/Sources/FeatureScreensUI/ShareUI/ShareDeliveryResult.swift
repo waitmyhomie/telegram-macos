@@ -121,7 +121,7 @@ protocol ShareDeliveryProviding: AnyObject {
     func performWithResults(to peerIds: [PeerId], threadId: Int64?, comment: ChatTextInputState?, sendPaidMessageStars: [PeerId: StarsAmount], analyticsContext: AnalyticsContext?) -> Signal<[ShareRecipientDelivery], String>
 }
 
-extension ShareDeliveryProviding { func outgoingMessageCount(comment: ChatTextInputState?) -> Int { messagesCount + (comment?.inputText.isEmpty == false ? 1 : 0) } }
+extension ShareDeliveryProviding { func outgoingMessageCount(comment: ChatTextInputState?) -> Int { messagesCount + commentCount(comment) } }
 
 extension TelegramEngine {
     func shareMessages(_ ids: [MessageId], album: Bool) -> Signal<[Message], NoError> {
