@@ -1,0 +1,55 @@
+name: Drive the lists that use the rule
+on:
+  push:
+    branches: [names-drive]
+permissions:
+  contents: read
+jobs:
+  drive:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, args: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libcurl4-openssl-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang lld cmake libgbm-dev libdrm-dev libegl-dev libgl-dev mesa-vulkan-drivers xvfb
+      - name: LoomDesktop
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          export CARGO_PROFILE_RELEASE_LTO=off LOOM_HOST_AVX2=0
+          cd packages/Loom/Devkit/desktop && bash package.sh > "$RUNNER_TEMP/build.log" 2>&1 || { grep -aE "error|fatal" "$RUNNER_TEMP/build.log" | head -30 | cut -c1-400 | sed 's/^/FACT /'; tail -25 "$RUNNER_TEMP/build.log" | cut -c1-300 | sed 's/^/FACT tail /'; exit 1; }
+          ls dist/LoomDesktop | head -20 | tr '\n' ' ' | sed 's/^/FACT /'
+      - name: Before and after
+        run: |
+          export PYTHONUTF8=1; bad=0
+          R=packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/names.loom
+          cp "$R" new.loom; cp check/names-before.loom "$R"; python check/drive-names.py before || bad=1
+          cp new.loom "$R"; python check/drive-names.py after || bad=1
+          exit $bad
