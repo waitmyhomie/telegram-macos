@@ -56,14 +56,14 @@ public final class ChecklistScreen: LoomBoundLibrary {
     public func finish(_ result: Value) {
         guard case let .record(fields) = result, let title = fields["title"]?.asString, let tasks = fields["tasks"]?.asList else { return }
         guard let messageId else {
-            return interaction.sendPoll(checklist(title, Self.items(tasks, used: [], appends: false), fields), caption: ChatTextInputState())
+            return interaction.sendPoll(Self.checklist(title, Self.items(tasks, used: [], appends: false), fields), caption: ChatTextInputState())
         }
         let engine = interaction.interactionContext.engine
         _ = (engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: messageId)) |> deliverOnMainQueue).startStandalone(next: { [self] result in
             guard let message = result?._asMessage(), let current = message.media.compactMap({ $0 as? TelegramMediaTodo }).first else { return }
             let items = Self.items(tasks, used: Set(current.items.map(\.id)), appends: appends)
             if appends { _ = engine.messages.appendTodoMessageItems(messageId: messageId, items: items).startStandalone() } else {
-                engine.account.pendingUpdateMessageManager.add(messageId: messageId, text: "", media: .update(.message(message: MessageReference(message), media: checklist(title, items, fields))), entities: nil, richText: nil, inlineStickers: [:])
+                engine.account.pendingUpdateMessageManager.add(messageId: messageId, text: "", media: .update(.message(message: MessageReference(message), media: Self.checklist(title, items, fields, completions: current.completions))), entities: nil, richText: nil, inlineStickers: [:])
             }
         })
     }
@@ -82,11 +82,11 @@ public final class ChecklistScreen: LoomBoundLibrary {
         }
     }
 
-    private func checklist(_ title: String, _ items: [TelegramMediaTodo.Item], _ fields: LoomRecord) -> TelegramMediaTodo {
+    static func checklist(_ title: String, _ items: [TelegramMediaTodo.Item], _ fields: LoomRecord, completions: [TelegramMediaTodo.Completion] = []) -> TelegramMediaTodo {
         var flags: TelegramMediaTodo.Flags = []
         if fields["othersCanComplete"]?.isTruthy == true { flags.insert(.othersCanComplete) }
         if fields["othersCanAdd"]?.isTruthy == true { flags.insert(.othersCanAppend) }
-        return TelegramMediaTodo(flags: flags, text: title, textEntities: ChatTextRecords.messageEntities(title, fields["titleEntities"]), items: items, completions: [])
+        return TelegramMediaTodo(flags: flags, text: title, textEntities: ChatTextRecords.messageEntities(title, fields["titleEntities"]), items: items, completions: completions.filter { done in items.contains { $0.id == done.id } })
     }
 
     private func cancel() {
