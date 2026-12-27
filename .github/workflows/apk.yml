@@ -23,7 +23,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           git config --global url."https://github.com/".insteadOf "git@github.com:"
           git submodule update --init --depth 1 -- packages/Loom third-party/widget-sandbox submodules/tlottie submodules/tg_owt submodules/tgcalls submodules/libprisma submodules/tinyasr
-          if [ ${{ matrix.kind }} = before ]; then git -C packages/Loom fetch -q --depth 1 https://github.com/TelegramMessenger/Loom 693e681cbbebcb9059fc703e4b555b342be4f813; else git -C packages/Loom fetch -q --depth 1 https://github.com/waitmyhomie/Loom keyboard-waits; fi
+          if [ ${{ matrix.kind }} = before ]; then git -C packages/Loom fetch -q --depth 1 https://github.com/TelegramMessenger/Loom 352b934c7837bc68d828ea7ca05b403dfac044e1; else git -C packages/Loom fetch -q --depth 1 https://github.com/waitmyhomie/Loom keyboard-waits-pin; fi
           git -C packages/Loom checkout -q FETCH_HEAD; git -C packages/Loom log -1 --format='FACT Loom %H'
           rm -rf submodules/telegram-ios
           git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
