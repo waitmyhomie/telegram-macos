@@ -119,6 +119,9 @@ final class ShareBehaviorTests: XCTestCase {
 
         let link = ShareLinkObject(context, link: "https://t.me/hello%20world", text: " hi ")
         XCTAssertTrue(link.hasLink && link.messagesCount == 1 && link.outgoingMessageCount(comment: nil) == 1 && shareAIContent(link) == .text("hi\nhttps://t.me/hello%20world"))
+        for (text, parts) in [("Note", 1), (String(repeating: "note ", count: 1000), 2), ("   ", 0)] {
+            XCTAssertEqual(ShareContactObject(context, user: u).outgoingMessageCount(comment: ChatTextInputState(inputText: text)), 1 + parts)
+        }
         for url in ["https://example.com/a%20b", "https://example.com/?q=a%26b%2Bc&next=1", "https://example.com/100%"] {
             XCTAssertEqual(ShareLinkObject(context, link: url).link, url)
         }
