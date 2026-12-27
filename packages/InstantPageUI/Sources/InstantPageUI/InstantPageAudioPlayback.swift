@@ -74,11 +74,7 @@ final class InstantPageAudioPlayback: APDelegate {
 
     private func adopt(_ controller: APController, id: String, wrapper: APSingleWrapper, owned: Bool) {
         releaseController()
-        if owned {
-            ownedController = controller
-        } else {
-            adoptedController = controller
-        }
+        (ownedController, adoptedController) = owned ? (controller, nil) : (nil, controller)
         activeId = id
         activeWrapper = wrapper
         buffering.set((controller.bufferingStatus |> deliverOnMainQueue).start(next: { [weak self] status in
@@ -131,13 +127,8 @@ final class InstantPageAudioPlayback: APDelegate {
     }
 
     private func updateFetching(_ ranges: RangeSet<Int64>, _ size: Int64) {
-        guard !ranges.isEmpty, size != 0 else { return }
-        for range in ranges.ranges {
-            var progress = Double(range.count) / Double(size)
-            progress = progress == 1 ? 0 : progress
-            fetching = progress
-            break
-        }
+        guard let range = ranges.ranges.first, size != 0 else { return }
+        fetching = Int64(range.count) == size ? 0 : Double(range.count) / Double(size)
         emit()
     }
 
@@ -169,9 +160,7 @@ final class InstantPageAudioPlayback: APDelegate {
                 break
             }
             let status = song.status
-            if playing, controller.state.status == .playing, let duration,
-               status.generationTimestamp.isFinite, status.generationTimestamp > 0,
-               status.timestamp.isFinite, status.baseRate.isFinite, status.baseRate > 0 {
+            if playing, controller.state.status == .playing, let duration, status.moves {
                 clock = LoomPlaybackClock.record(duration: duration, begin: status.generationTimestamp, offset: status.timestamp, speed: status.baseRate, seek: status.seekId)
             }
         }
@@ -190,17 +179,9 @@ final class InstantPageAudioPlayback: APDelegate {
         ])
     }
 
-    private func changed(for controller: APController) {
+    func playbackDidChange(for controller: APController, animated: Bool) {
         guard activeController === controller else { return }
         emit()
-    }
-
-    func songDidChanged(song: APSongItem, for controller: APController, animated: Bool) {
-        changed(for: controller)
-    }
-
-    func songDidChangedState(song: APSongItem, for controller: APController, animated: Bool) {
-        changed(for: controller)
     }
 
     func songDidStopPlaying(song: APSongItem, for controller: APController, animated: Bool) {
@@ -208,13 +189,5 @@ final class InstantPageAudioPlayback: APDelegate {
         buffering.set(nil)
         fetching = 0
         emit()
-    }
-
-    func playerDidChangedTimebase(song: APSongItem, for controller: APController, animated: Bool) {
-        changed(for: controller)
-    }
-
-    func audioDidCompleteQueue(for controller: APController, animated: Bool) {
-        changed(for: controller)
     }
 }

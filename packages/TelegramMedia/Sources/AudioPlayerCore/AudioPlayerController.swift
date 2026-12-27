@@ -19,6 +19,16 @@ public protocol APDelegate: AnyObject {
     func songDidStopPlaying(song: APSongItem, for controller: APController, animated: Bool)
     func playerDidChangedTimebase(song: APSongItem, for controller: APController, animated: Bool)
     func audioDidCompleteQueue(for controller: APController, animated: Bool)
+    func playbackDidChange(for controller: APController, animated: Bool)
+}
+
+public extension APDelegate {
+    func songDidChanged(song: APSongItem, for controller: APController, animated: Bool) { playbackDidChange(for: controller, animated: animated) }
+    func songDidChangedState(song: APSongItem, for controller: APController, animated: Bool) { playbackDidChange(for: controller, animated: animated) }
+    func songDidStopPlaying(song: APSongItem, for controller: APController, animated: Bool) { playbackDidChange(for: controller, animated: animated) }
+    func playerDidChangedTimebase(song: APSongItem, for controller: APController, animated: Bool) { playbackDidChange(for: controller, animated: animated) }
+    func audioDidCompleteQueue(for controller: APController, animated: Bool) { playbackDidChange(for: controller, animated: animated) }
+    func playbackDidChange(for controller: APController, animated: Bool) {}
 }
 
 public class APController: Equatable {
@@ -134,7 +144,7 @@ public class APController: Equatable {
         case let .status(status):
             request = status.isFailed ? UUID() : source ?? UUID()
             if status.isFailed, state.orderState == .random { choice = Int.random(in: 0..<Int.max) }
-        case .tick, .fetching, .fetched: request = source ?? UUID()
+        case .fetching, .fetched: request = source ?? UUID()
         case .step, .ended, .playlist:
             request = UUID()
             if state.orderState == .random { choice = Int.random(in: 0..<Int.max) }
@@ -221,7 +231,7 @@ public class APController: Equatable {
         case let .display(value):
             if let position = model.position { song?.status = position }
             song?.state = value
-        case let .timer(status): adapter?.interpolate(status, tick: forward)
+        case let .timer(moves): adapter?.interpolate(moves)
         case let .seek(seconds):
             guard let position = model.position else { return }
             adapter?.player.seek(timestamp: seconds)

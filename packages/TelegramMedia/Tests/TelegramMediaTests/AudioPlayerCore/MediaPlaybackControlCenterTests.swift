@@ -1,12 +1,8 @@
 import Foundation
 import PlatformServices
 import XCTest
-#if MEDIA_CONTROLS_ONLY
-@testable import MediaPlaybackControls
-#else
 import MediaPlayerCore
 @testable import TelegramMedia
-#endif
 
 final class SleepWorkspace: DesktopWorkspace {
     private let lock = NSLock()
@@ -58,17 +54,11 @@ final class MediaPlaybackControlCenterTests: XCTestCase {
     }
 
     private func owner() -> MediaPlaybackControlCenter { let o = MediaPlaybackControlCenter(); owners.append(o); return o }
-    #if !MEDIA_CONTROLS_ONLY
     private func status(_ playback: MediaPlayerPlaybackStatus = .playing, ts: Double = 12, dur: Double = 60, rate: Double = 1.5, vol: Float = 1) -> MediaPlayerStatus {
         MediaPlayerStatus(generationTimestamp: 0, duration: dur, dimensions: CGSize(width: 96, height: 64), timestamp: ts, baseRate: rate, volume: vol, seekId: 0, status: playback)
     }
-    #endif
     private func update(_ owner: MediaPlaybackControlCenter, _ title: String, _ state: PlatformNowPlaying.State = .playing, ts: Double = 12, dur: Double = 60, rate: Double = 1.5) {
-        #if MEDIA_CONTROLS_ONLY
-        owner.setupNowPlaying(PlatformNowPlaying(title: title, kind: .video, state: state, duration: dur, elapsed: ts, rate: state == .playing ? rate : 0))
-        #else
         owner.setupNowPlaying(videoTitle: title, status: status(state == .playing ? .playing : .paused, ts: ts, dur: dur, rate: rate))
-        #endif
     }
     private func activate(_ o: MediaPlaybackControlCenter, title: String = "Video") {
         o.activate(); o.updateControlsAvaiability(nextEnabled: false, prevEnabled: false, seekEnabled: false); update(o, title)
@@ -188,14 +178,12 @@ final class MediaPlaybackControlCenterTests: XCTestCase {
     func testBufferingMutedClampingBackgroundDispatchAndSeekHelpers() {
         let video = owner(); activate(video)
         XCTAssertFalse(toggle(video))
-        #if !MEDIA_CONTROLS_ONLY
         video.setupNowPlaying(videoTitle: "Video", status: status(.buffering(initial: true, whilePlaying: true)))
         XCTAssertEqual(center.item?.state, .playing); XCTAssertEqual(rate, 0)
         video.setupNowPlaying(videoTitle: "Video", status: status(.buffering(initial: false, whilePlaying: false)))
         XCTAssertEqual(center.item?.state, .paused)
 
         video.setupNowPlaying(videoTitle: "Muted", status: status(vol: 0))
-        #endif
         video.togglePlayPause = { XCTAssertTrue(Thread.isMainThread); return true }
         XCTAssertTrue(toggle(video)); XCTAssertEqual(center.item?.state, .playing)
 
@@ -209,11 +197,9 @@ final class MediaPlaybackControlCenterTests: XCTestCase {
         DispatchQueue.global().async { XCTAssertTrue(self.toggle(video, gen: gen)); done.fulfill() }
         wait(for: [done], timeout: 5)
 
-        #if !MEDIA_CONTROLS_ONLY
         let sought = apItemStatusAfterSeek(MediaPlayerStatus(generationTimestamp: 100, duration: 100, dimensions: .zero, timestamp: 10, baseRate: 1, volume: 1, seekId: 2, status: .playing), progress: 0.5)
         XCTAssertEqual(sought.timestamp, 50, accuracy: 0.001); XCTAssertEqual(sought.generationTimestamp, 0)
         XCTAssertEqual([apItemProgress(timestamp: 5, duration: 0), apItemProgress(timestamp: 0, duration: 0), apItemProgress(timestamp: 30, duration: 60)], [0, 0, 0.5])
-        #endif
     }
 
     func testSteadyPlaybackTicksSkipRedundantNowPlayingAndControlsWrites() {

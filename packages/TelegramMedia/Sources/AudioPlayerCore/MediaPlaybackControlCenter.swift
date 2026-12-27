@@ -1,6 +1,5 @@
 import Foundation
 import PlatformServices
-#if !MEDIA_CONTROLS_ONLY
 import ImageDecodeXPC
 import LoomCore
 import LoomUI
@@ -8,7 +7,6 @@ import MediaPlayerCore
 import Postbox
 import SwiftSignalKit
 import TelegramCore
-#endif
 
 public final class MediaPlaybackControlCenter {
     private static weak var active: MediaPlaybackControlCenter?
@@ -19,14 +17,10 @@ public final class MediaPlaybackControlCenter {
     private var sleepObservation: PlatformObservation?
     private var available: PlatformMediaCommands?
     private var published: (item: PlatformNowPlaying, at: Double)?
-    #if !MEDIA_CONTROLS_ONLY
     private var audioTrack: (account: AccountRecordId, entry: APEntryId, identity: UUID)?
     private var artworkRequest: MetaDisposable?
     private var artworkId: MediaResourceId?
     var restoreNowPlaying: (() -> Bool)?
-    #else
-    public var restoreNowPlaying: (() -> Bool)?
-    #endif
     private(set) var commandGeneration = UUID()
     private(set) var nowPlayingPublishCount = 0
     private(set) var controlsUpdateCount = 0
@@ -50,13 +44,6 @@ public final class MediaPlaybackControlCenter {
         receiveCommands()
     }
 
-    #if MEDIA_CONTROLS_ONLY
-    public func setupNowPlaying(_ item: PlatformNowPlaying) {
-        guard Self.owner == id else { return }
-        if published?.item.artwork != item.artwork { published = nil }
-        publish(item)
-    }
-    #else
     func setupNowPlaying(_ song: APSongItem, account: Account) {
         guard Self.owner == id else { return }
         let entry = song.stableId
@@ -107,7 +94,6 @@ public final class MediaPlaybackControlCenter {
         publish(PlatformNowPlaying(title: song.songName, artist: song.performerName, kind: .audio, state: state,
                                    duration: duration, elapsed: position, rate: rate, trackIdentity: audioTrack?.identity))
     }
-    #endif
 
     private func publish(_ item: PlatformNowPlaying) {
         let time = now()
@@ -126,14 +112,12 @@ public final class MediaPlaybackControlCenter {
         Platform.current.mediaControls.publish(item)
     }
 
-    #if !MEDIA_CONTROLS_ONLY
     private func resetArtwork(_ resource: MediaResourceId?) {
         artworkRequest?.dispose()
         artworkRequest = nil
         artworkId = resource
         published = nil
     }
-    #endif
 
     public func updateControlsAvaiability(nextEnabled: Bool, prevEnabled: Bool, seekEnabled: Bool = true) {
         guard Self.owner == id else { return }
@@ -192,12 +176,8 @@ public final class MediaPlaybackControlCenter {
 
     private func detach() {
         commandGeneration = UUID()
-        #if MEDIA_CONTROLS_ONLY
-        published = nil
-        #else
         audioTrack = nil
         resetArtwork(nil)
-        #endif
         available = nil
         commands?.cancel()
         commands = nil
@@ -223,9 +203,7 @@ public final class MediaPlaybackControlCenter {
     }
 
     deinit {
-        #if !MEDIA_CONTROLS_ONLY
         artworkRequest?.dispose()
-        #endif
         let release = { [commands, sleepObservation, id] in
             commands?.cancel()
             sleepObservation?.cancel()

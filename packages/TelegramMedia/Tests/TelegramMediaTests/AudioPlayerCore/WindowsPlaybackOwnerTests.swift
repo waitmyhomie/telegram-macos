@@ -1,8 +1,8 @@
-#if MEDIA_CONTROLS_ONLY
 import Foundation
-import MediaPlaybackControls
+import MediaPlayerCore
 import PlatformServices
 import PlatformWindows
+import TelegramMedia
 import XCTest
 
 final class WindowsPlaybackOwnerTests: XCTestCase {
@@ -24,9 +24,8 @@ final class WindowsPlaybackOwnerTests: XCTestCase {
         }
     }
 
-    private func item(_ title: String, _ state: PlatformNowPlaying.State) -> PlatformNowPlaying {
-        PlatformNowPlaying(title: title, kind: .audio, state: state, duration: 60, elapsed: 3,
-                           rate: state == .playing ? 1 : 0)
+    private func status(_ status: MediaPlayerPlaybackStatus) -> MediaPlayerStatus {
+        MediaPlayerStatus(generationTimestamp: 0, duration: 60, dimensions: .zero, timestamp: 3, baseRate: 1, volume: 1, seekId: 0, status: status)
     }
 
     func testReleasingPlaybackOwnerCancelsRefreshStillBeingScheduled() {
@@ -45,7 +44,7 @@ final class WindowsPlaybackOwnerTests: XCTestCase {
         defer { owner.clearNowPlaying(); Platform.install(saved) }
 
         owner.activate()
-        owner.setupNowPlaying(item("Voice message", .playing))
+        owner.setupNowPlaying(videoTitle: "Voice message", status: status(.playing))
 
         XCTAssertEqual(host.states.map(\.status), [.playing])
         XCTAssertEqual(host.clears, 1)
@@ -60,21 +59,21 @@ final class WindowsPlaybackOwnerTests: XCTestCase {
         Platform.install(Platform.headless(mediaControls: controls))
         defer { current.clearNowPlaying(); previous.clearNowPlaying(); Platform.install(saved) }
         var calls: [String] = []
+        let stopped = status(.paused)
         let paused = expectation(description: "Windows pause delivered to current owner")
         previous.pause = { calls.append("previous"); return true }
-        let stopped = item("Voice message", .paused)
         current.pause = { [weak current] in
             calls.append("current")
-            current?.setupNowPlaying(stopped)
+            current?.setupNowPlaying(videoTitle: "Voice message", status: stopped)
             paused.fulfill()
             return true
         }
 
         previous.activate()
-        previous.setupNowPlaying(item("Song", .playing))
+        previous.setupNowPlaying(videoTitle: "Song", status: status(.playing))
         host.event?(.button(WindowsMediaButton.pause.rawValue))
         current.activate()
-        current.setupNowPlaying(item("Voice message", .playing))
+        current.setupNowPlaying(videoTitle: "Voice message", status: status(.playing))
         host.event?(.button(WindowsMediaButton.pause.rawValue))
         wait(for: [paused], timeout: 2)
 
@@ -83,4 +82,3 @@ final class WindowsPlaybackOwnerTests: XCTestCase {
         XCTAssertEqual(host.states.last?.status, .paused)
     }
 }
-#endif

@@ -432,7 +432,8 @@ public final class SVideoController {
         let statusValue = Atomic<MediaPlayerStatus?>(value: nil)
         let duration = Double(reference.media.duration ?? 0)
         statusDisposable.set((playerStatus.get() |> deliverOnMainQueue).start(next: { [weak self] status in
-            let status = status.withUpdatedDuration(status.duration != 0 ? status.duration : duration)
+            var status = status
+            if status.duration == 0 { status.duration = duration }
             switch status.status {
             case .playing, .buffering(_, true):
                 self?.displayAwake.hold(true)
@@ -487,7 +488,7 @@ public final class SVideoController {
         }, volume: { [weak self] value in
             self?.mediaPlayer.setVolume(value)
             FastSettings.setVolumeRate(value)
-            self?.view.status = statusValue.modify { $0?.withUpdatedVolume(value) }
+            self?.view.status = statusValue.modify { $0.map { var status = $0; status.volume = value; return status } }
         }, toggleFullScreen: { [weak self] in self?.toggleFullScreen() },
            togglePictureInPicture: { [weak self] in self?.togglePictureInPicture() },
            closePictureInPicture: { closePipVideo() },

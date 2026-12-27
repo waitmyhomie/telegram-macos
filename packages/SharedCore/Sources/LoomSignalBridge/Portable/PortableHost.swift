@@ -206,7 +206,8 @@ open class PortableWindow: LoomPresentedWindow, DocumentWindow, DialogWindow, De
                 self?.announce(event)
                 self?.track(event == .windowDidBecomeKey ? .raised : .changed)
             }
-        } + [watch(LoomHostView.frameDidChangeNotification, of: root) { [weak self] in self?.announce(.windowDidResize) }]
+        } + [watch(LoomHostView.frameDidChangeNotification, of: root) { [weak self] in self?.announce(.windowDidResize) },
+             watch(Self.didChangeOcclusionStateNotification, of: self) { [weak self] in self?.announce(.windowDidChangeOcclusion) }]
         let application = Platform.current.application
         observers += [
             NotificationCenter.default.observe([application.notification(.didResignActive)]) { [weak self] in self?.programResigned() },
@@ -325,7 +326,7 @@ open class PortableWindow: LoomPresentedWindow, DocumentWindow, DialogWindow, De
     }
 
     public var pointerLocation: CGPoint { mouseLocationOutsideOfEventStream }
-    public var isExposed: Bool { isVisible }
+    public var isExposed: Bool { isOccluded != true }
     public var hasSheet: Bool { false }
     public var titlebarButtonFrames: [CGRect] { [] }
     public func host(at point: CGPoint) -> PlatformHost? { root.hitTest(point) }
