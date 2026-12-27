@@ -149,7 +149,7 @@ extension SettingsAgentAppearance {
             guard settings.systemBased || settings.schedule != nil else {
                 return .single(false)
             }
-            return updateAutoNightSettingsInteractively(accountManager: accountManager, { $0.withUpdatedSystemBased(false).withUpdatedSchedule(nil) }) |> map { _ in true }
+            return updateAutoNightSettingsInteractively(accountManager: accountManager, { $0.with(\.systemBased, false).with(\.schedule, nil) }) |> map { _ in true }
         }
     }
 
@@ -230,7 +230,7 @@ extension SettingsAgentAppearance {
         let install: (Wallpaper, TelegramWallpaper?) -> Signal<String?, NoError> = { value, cloud in
             return context.engine.cacheThemeWallpaper(value) |> take(1) |> mapToSignal { cached in
                 updateThemeInteractivetly(accountManager: accountManager, f: { settings in
-                    settings.updateWallpaper { $0.withUpdatedWallpaper(cached) }.saveDefaultWallpaper().withSavedAssociatedTheme().withUpdatedBubbled(true)
+                    settings.updateWallpaper { $0.with(\.wallpaper, cached) }.saveDefaultWallpaper().withSavedAssociatedTheme().withUpdatedBubbled(true)
                 }) |> mapToSignal { _ in
                     settled { $0.wallpaper.wallpaper == cached }
                 }
@@ -244,13 +244,13 @@ extension SettingsAgentAppearance {
         switch wallpaper {
         case .themeDefault:
             return updateThemeInteractivetly(accountManager: accountManager, f: { settings in
-                settings.updateWallpaper { $0.withUpdatedWallpaper(settings.palette.wallpaper.wallpaper) }.saveDefaultWallpaper()
+                settings.updateWallpaper { $0.with(\.wallpaper, settings.palette.wallpaper.wallpaper) }.saveDefaultWallpaper()
             }) |> mapToSignal { _ in
                 settled { $0.wallpaper.wallpaper == $0.colors.wallpaper.wallpaper }
             } |> map { _ in nil }
         case .plain:
             return updateThemeInteractivetly(accountManager: accountManager, f: { settings in
-                settings.updateWallpaper { $0.withUpdatedWallpaper(.none) }.saveDefaultWallpaper()
+                settings.updateWallpaper { $0.with(\.wallpaper, .none) }.saveDefaultWallpaper()
             }) |> mapToSignal { _ in
                 settled { $0.wallpaper.wallpaper == .none }
             } |> map { _ in nil }
@@ -298,7 +298,7 @@ extension SettingsAgentAppearance {
         guard nightThemeIds.contains(id), let local = locals.first(where: { $0.id == id }) else {
             return .single("night_theme is one of \(nightThemeIds.joined(separator: ", "))") //TODOLANG
         }
-        return updateAutoNightSettingsInteractively(accountManager: context.sharedContext.accountManager, { $0.withUpdatedTheme(DefaultTheme(local: local.palette.parent, cloud: nil)) }) |> map { _ in nil }
+        return updateAutoNightSettingsInteractively(accountManager: context.sharedContext.accountManager, { $0.with(\.theme, DefaultTheme(local: local.palette.parent, cloud: nil)) }) |> map { _ in nil }
     }
 
     static func wallpaperLink(_ wallpaper: Wallpaper) -> String? {

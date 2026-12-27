@@ -1772,7 +1772,7 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
         case .applyThemePreview(let inputBubbled): hooks.applyTheme(call, inputBubbled)
         case .setNightTheme(let inputId):
             guard let manager = hooks.accountManager, let theme = hooks.nightTheme(call, inputId) else { return }
-            _ = updateAutoNightSettingsInteractively(accountManager: manager) { $0.withUpdatedTheme(theme) }.startStandalone()
+            _ = updateAutoNightSettingsInteractively(accountManager: manager) { $0.with(\.theme, theme) }.startStandalone()
         case .setNightMode(let inputMode): night?.setMode(inputMode)
         case .setNightHours(let inputFrom, let inputTo): night?.setHours(inputFrom, inputTo)
         case .clearRecentSettings:
