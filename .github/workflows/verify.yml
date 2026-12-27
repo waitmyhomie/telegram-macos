@@ -1,7 +1,7 @@
 name: Verify packages
 on:
   push:
-    branches: [checklist-marks-check]
+    branches: [checklist-marks-paste]
 permissions:
   contents: read
   actions: read
@@ -9,152 +9,12 @@ concurrency:
   group: verify-${{ github.sha }}
   cancel-in-progress: true
 jobs:
-  package:
-    strategy:
-      fail-fast: false
-      max-parallel: 5
-      matrix:
-        include:
-          - { os: ubuntu-24.04, package: PollResultsUI, args: "", engine: "1", ref: "346dd9a710715be8c76150b876bc32e4e68634ce" }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - run: git config --global core.longpaths true && git config --global core.symlinks true
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          ref: ${{ matrix.ref }}
-      - id: swift
-        continue-on-error: true
-        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
-        with:
-          swift-version: swift-6.4.4-release
-          swift-build: 6.4.4-RELEASE
-          installer-args: ${{ matrix.args }}
-      - if: steps.swift.outcome == 'failure'
-        run: sleep 90
-      - if: steps.swift.outcome == 'failure'
-        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
-        with:
-          swift-version: swift-6.4.4-release
-          swift-build: 6.4.4-RELEASE
-          installer-args: ${{ matrix.args }}
-      - name: Linux libraries
-        if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang-18 lld-18 lld llvm-18 cmake ninja-build meson gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
-      - name: Sources
-        run: |
-          git config --global url."https://github.com/".insteadOf "git@github.com:"
-          git submodule update --init --depth 1 -- packages/Loom
-          [ -n "${{ matrix.engine }}" ] || exit 0
-          rm -rf submodules/telegram-ios
-          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
-          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
-      - name: More sources
-        run: git submodule update --init --depth 1 -- third-party/widget-sandbox third-party/twidget submodules/libprisma submodules/tlottie
-      - if: matrix.package == 'TelegramHost'
-        run: |
-          F=packages/TelegramHost/Tests/TelegramTests/AccountMediaTests.swift
-          sed -i 's/^import InputDataUI$/@testable import InputDataUI/' $F; echo "FACT testable $(grep -c '^@testable import InputDataUI' $F)"
-      - name: Engine
-        if: matrix.engine
-        run: |
-          engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
-          python -B tools/engine/stage.py "$engine"
-          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
-          rm -rf "$engine/cache"/lean-*
-          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
-      - name: A library to link with
-        if: matrix.engine
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: |
-          C="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/calls"; mkdir -p "$C/lib"
-          if [ "$RUNNER_OS" = Windows ]; then
-            gh run download 51821527035 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"; ls "$C/lib" | head -20 | sed 's/^/FACT lib /'
-            cygpath -w "$C/lib" >> "$GITHUB_PATH"
-          fi
-          echo "CALLS=$C" >> "$GITHUB_ENV"; echo "CLIENT_CALLS_LIBRARY=$C/lib" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$C/lib" >> "$GITHUB_ENV"
-      - name: The window library
-        if: matrix.package == 'TelegramHost'
-        run: |
-          cd packages/Loom/Devkit/gpui && cargo rustc --locked --release --lib --crate-type cdylib --features capture
-          echo "LOOM_HOST_LIBRARY=$PWD/target/release" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$PWD/target/release" >> "$GITHUB_ENV"
-      - name: The real library
-        if: runner.os == 'Linux' && matrix.engine
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: |
-          set +e
-          [ "$RUNNER_OS" = Windows ] && exit 0
-          for n in $(seq 1 3); do
-            rm -rf /tmp/real; gh run download 51941423495 -R "$GITHUB_REPOSITORY" -n calls-linux -D /tmp/real 2> /dev/null && break; sleep 45
-          done
-          cp -r /tmp/real/. "$CALLS/" && ls -la "$CALLS/lib" | grep call_engine | sed 's/^/FACT real /'
-          printf '#include <stddef.h>\n#include <stdint.h>\n#include <stdbool.h>\nbool call_engine_next_decoder_message(uint64_t d, void *m) { return false; }\nsize_t call_engine_decoder_message_bytes(uint64_t d, uint8_t *b, size_t c) { return 0; }\nvoid call_engine_decoder_answer(uint64_t d, const uint8_t *b, size_t c) {}\nvoid call_engine_decoder_ended(uint64_t d) {}\n' > "$RUNNER_TEMP/decoders.c"
-          for s in next_decoder_message decoder_answer; do nm -D "$CALLS/lib/libcall_engine.so" | grep -q " T call_engine_$s" && echo "FACT has $s" || echo "FACT lacks $s"; done
-          gcc -shared -fPIC -o "$CALLS/lib/libdecoders.so" "$RUNNER_TEMP/decoders.c" && echo "FACT stub built"; exit 0
-      - name: Build
-        run: |
-          set +e +o pipefail
-          if [ "$RUNNER_OS" = Windows ]; then F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
-          elif [ "${{ matrix.package }}" = TelegramHost ]; then F="-Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc -Xlinker -lfreetype -Xlinker -lfontconfig"; echo "VOICE_OPUS_LIBRARY=$CALLS" >> "$GITHUB_ENV"; export VOICE_OPUS_LIBRARY="$CALLS"
-          else F=""; fi
-          case "${{ matrix.package }}" in ChatUI|TelegramHost) F="$F -Xlinker $CALLS/lib/libdecoders.so";; esac
-          echo "F=$F" >> "$GITHUB_ENV"
-          for n in 1 2 3; do
-            swift build --build-tests --package-path packages/${{ matrix.package }} --scratch-path .build/p $F > build.log 2>&1; r=$?
-            sed 's/\x1b\[[0-9;]*m//g' build.log | grep -aE "error:|undefined|cannot find|Build complete" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
-            [ $r = 0 ] && break
-            grep -aqE "\.swift:[0-9]+:[0-9]+: (.\[[0-9;]*m)*error" build.log && break
-            tail -12 build.log | cut -c1-300 | sed "s/^/FACT tail /"
-          done
-          exit $r
-      - name: Resources
-        if: matrix.package == 'TelegramHost'
-        run: |
-          O=$(find .build/p -name TelegramTests.so -o -name 'TelegramTests-test-runner' | head -1 | xargs dirname); echo "FACT out $O"
-          python3 - "$O" <<'Q'
-          import sys
-          from pathlib import Path
-          R=Path.cwd(); o=Path(sys.argv[1])
-          skins=R/"skins/OfficialSkins"; print("FACT skins",skins.exists())
-          r=[*([skins] if skins.exists() else []),*(R/"Resources/tgs").rglob("*.tgs"),*(f for e in ("json","tgs") for f in (R/"Resources/lottie").glob("*."+e)),*(f for d in ("audio","notifies","premium","sounds") for f in (R/"Resources"/d).glob("[!.]*")),*(R/"Resources/data"/n for n in ("PhoneCountries.txt","builtin-wallpaper-svg","mime-types.txt","countries")),R/"Telegram-Mac/Assets.xcassets/AppIcon.appiconset/Logo_64.png",R/"Telegram-Mac/en.lproj"]
-          for f in r:
-              if not (o/f.name).exists(): (o/f.name).symlink_to(f)
-          print("FACT linked",len(r))
-          Q
-      - name: Test
-        run: |
-          set +e +o pipefail
-          P=packages/${{ matrix.package }}
-          if [ "${{ matrix.package }}" = PlatformServices ]; then
-            swift test --skip-build --package-path $P --scratch-path .build/p $F > one.log 2>&1; r=$?
-            grep -aE "error:|Fatal|crashed|Executed [0-9]{3,} tests" one.log | sort -u | cut -c1-420 | sed 's/^/FACT /'; echo "FACT whole exit=$r"; exit $r
-          fi
-          for c in $(swift test list --skip-build --package-path $P --scratch-path .build/p $F 2>/dev/null | tr -d '\r' | grep -oE "^[A-Za-z]+\.[A-Za-z0-9]+" | sort -u); do
-            timeout 500 swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "$c/" > one.log 2>&1; r=$?
-            echo $c >> all.txt; echo "FACT CLASS $c exit=$r $(grep -aoE "Executed [1-9][0-9]* tests?, with.*failures?|Test run with [1-9].*" one.log | sort -u | tr '\n' ';')"
-            [ $r = 0 ] || { grep -aE "error:|Fatal|crashed" one.log | cut -c1-420 | tail -25 | sed 's/^/FACT    /'; bad=1; }
-          done
-          [ "${{ matrix.package }}" = TelegramHost ] && for t in testAnIncomingCallRingsInOneWindowIsAnsweredAndLeavesNothingAfterItsEnd testTheCallButtonOfAChatStartsACallAndASecondCallIsMissed; do swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "AccountMediaTests/$t" > one.log 2>&1; echo "FACT ALONE $t $? $(grep -aE 'error:' one.log | cut -c1-300 | head -4)"; done
-          [ "${{ matrix.package }}" = ModelPreviewUI ] && for n in 1 2 3 4 5 6 7 8 9 10; do swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "ModelPreviewLoaderTests/" > one.log 2>&1; echo "FACT AGAIN $n exit=$? $(grep -aE 'error:' one.log | grep -oE 'Tests.swift:[0-9]+: error.{0,900}' | head -2 | tr '\n' ' ')"; done
-          n=$(cat all.txt 2>/dev/null | wc -l); echo "FACT classes $n"; [ $n -gt 0 ] || bad=1; exit ${bad:-0}
-      - name: The test without the change
-        run: |
-          set +e +o pipefail
-          P=packages/PollResultsUI; N=$P/Sources/PollResultsUI/NewTodoSource.swift
-          sed -i 's/completions: completions\.filter.*$/completions: [])/' $N; git diff $N | grep '^[-+]' | cut -c1-300
-          swift test --package-path $P --scratch-path .build/p $F --filter NewPollMediaTests/ > one.log 2>&1; r=$?
-          grep -aE "error:|Executed" one.log | sort -u | cut -c1-400 | sed 's/^/FACT WITHOUT /'
-          grep -aq "testAnEditedChecklistKeepsTheMarksOfTheTasksItStillHas.*XCTAssertEqual failed" one.log && [ $r != 0 ]
   app:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: after, ref: "346dd9a710715be8c76150b876bc32e4e68634ce" }
+          - { name: paste, ref: "346dd9a710715be8c76150b876bc32e4e68634ce" }
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     defaults:
@@ -207,6 +67,10 @@ jobs:
           rm -rf submodules/telegram-ios
           git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
           git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine third-party/td/td
+      - name: Ctrl+V reaches the window
+        run: |
+          echo ZGlmZiAtLWdpdCBhL0RldmtpdC9kZXNrdG9wL1Rlc3RzL0xvb21EZXNrdG9wVGVzdHMvVHlwZWRMZXR0ZXJUZXN0cy5zd2lmdCBiL0RldmtpdC9kZXNrdG9wL1Rlc3RzL0xvb21EZXNrdG9wVGVzdHMvVHlwZWRMZXR0ZXJUZXN0cy5zd2lmdAppbmRleCAwMTI1MjBjMmZkLi5iM2I2M2FhMWI3IDEwMDY0NAotLS0gYS9EZXZraXQvZGVza3RvcC9UZXN0cy9Mb29tRGVza3RvcFRlc3RzL1R5cGVkTGV0dGVyVGVzdHMuc3dpZnQKKysrIGIvRGV2a2l0L2Rlc2t0b3AvVGVzdHMvTG9vbURlc2t0b3BUZXN0cy9UeXBlZExldHRlclRlc3RzLnN3aWZ0CkBAIC00Myw2ICs0Myw3IEBAIGZpbmFsIGNsYXNzIFR5cGVkTGV0dGVyVGVzdHM6IFhDVGVzdENhc2UgewogCiAgICAgb3ZlcnJpZGUgZnVuYyB0ZWFyRG93bigpIHsKICAgICAgICAgRGVza3RvcC5sZWF2ZVN0YWdlKCkKKyAgICAgICAgTG9vbVR5cGVzZXRFZGl0b3IucGFzdGVzVGV4dCA9IHsgbmlsIH0KICAgICAgICAgU2NyZWVuLmlzV2luZG93QWN0aXZlID0gbG9vbV9ob3N0X2FjdGl2ZQogICAgICAgICAod2luZG93LCBzdGFnZSwgdmlldywgaGVhcmQpID0gKG5pbCwgbmlsLCBuaWwsIFtdKQogICAgICAgICBzdXBlci50ZWFyRG93bigpCkBAIC0yNTQsNiArMjU1LDggQEAgZmluYWwgY2xhc3MgVHlwZWRMZXR0ZXJUZXN0czogWENUZXN0Q2FzZSB7CiAgICAgICAgIGZvciBpc0VkaXRhYmxlIGluIFt0cnVlLCBmYWxzZV0gewogICAgICAgICAgICAgbGVhdmUobWVzc2FnZSkgeyBlZGl0b3IuaXNFZGl0YWJsZSA9IGlzRWRpdGFibGUgfQogICAgICAgICAgICAgWENUQXNzZXJ0RXF1YWwob2ZmZXJlZCAhPSBuaWwsIGlzRWRpdGFibGUpCisgICAgICAgICAgICB0eXBlKCJsIikKKyAgICAgICAgICAgIFhDVEFzc2VydEVxdWFsKHdpbmRvdy5mb2N1c1RhcmdldCA9PT0gbWVzc2FnZSwgaXNFZGl0YWJsZSkKICAgICAgICAgfQogICAgIH0KIApAQCAtMzM4LDYgKzM0MSw3IEBAIGZpbmFsIGNsYXNzIFR5cGVkTGV0dGVyVGVzdHM6IFhDVGVzdENhc2UgewogICAgICAgICBYQ1RBc3NlcnRUcnVlKHN0YWdlLnNjcmVlbi5zaG93c01lbnUpCiAgICAgICAgIFhDVEFzc2VydEZhbHNlKHN0YWdlLmlzVHlwaW5nIHx8IHN0YWdlLnNjcmVlbi5lZGl0aW5nKQogICAgICAgICBYQ1RBc3NlcnROaWwob2ZmZXJlZCkKKyAgICAgICAgWENUQXNzZXJ0RmFsc2Uoc3RhZ2UudGFrZXNQYXN0ZSgpIHx8IHN0YWdlLnNjcmVlbi5lZGl0aW5nKQogICAgIH0KIAogICAgIGZ1bmMgdGVzdEFNb3ZlbWVudE9yQVNob3J0Y3V0TGVhdmVzVGhlS2V5Ym9hcmRXaGVyZUl0SXMoKSB0aHJvd3MgewpAQCAtMzgyLDUgKzM4NiwyMyBAQCBmaW5hbCBjbGFzcyBUeXBlZExldHRlclRlc3RzOiBYQ1Rlc3RDYXNlIHsKICAgICAgICAgWENUQXNzZXJ0RXF1YWwocXVlcnksICIiKQogICAgICAgICBYQ1RBc3NlcnRFcXVhbChoZWFyZCwgWyJmIl0pCiAgICAgfQorCisgICAgZnVuYyB0ZXN0QVBhc3RlR29lc1RvVGhlS2V5c09mVGhlV2luZG93VGhlblRvVGhlVGV4dE9mVGhlUGFnZSgpIHRocm93cyB7CisgICAgICAgIGxldCBlZGl0b3IgPSBMb29tVHlwZXNldEVkaXRvcigpLCBtZXNzYWdlID0gdHJ5IHBhZ2UoIlJlY3QoKS5maWxsV2lkdGgoKS5maWxsSGVpZ2h0KCkiLCBhdDogMTAwKQorICAgICAgICBlZGl0b3IuYXR0YWNoKHRvOiBtZXNzYWdlKQorICAgICAgICBMb29tVHlwZXNldEVkaXRvci5wYXN0ZXNUZXh0ID0geyAiY29waWVkIiB9CisgICAgICAgIGZvciBmaWVsZCBpbiBbc2VhcmNoSW5wdXQoKSwgbWVzc2FnZV0gYXMgW0xvb21Gb2N1c1RhcmdldD9dIHsKKyAgICAgICAgICAgIHdpbmRvdy5yb3V0ZXIuc2V0UmVzcG9uZGVyKHdpdGg6IHNlbGYsIHByaW9yaXR5OiAubG93KSB7IGZpZWxkIH0KKyAgICAgICAgICAgIFhDVEFzc2VydEZhbHNlKHN0YWdlLnRha2VzUGFzdGUoKSkKKyAgICAgICAgICAgIFhDVEFzc2VydFRydWUoc3RhZ2Uuc2NyZWVuLmVkaXRpbmcpCisgICAgICAgIH0KKyAgICAgICAgZm9yIGlzVGFrZW4gaW4gW2ZhbHNlLCB0cnVlXSB7CisgICAgICAgICAgICB3aW5kb3cucm91dGVyLnNldEtleSg5LCB3aXRoOiBzZWxmLCBwcmlvcml0eTogLmxvdywgbW9kaWZpZXJzOiAuY29tbWFuZCkgeyBfIGluIGlzVGFrZW4gPyAuaW52b2tlZCA6IC5yZWplY3RlZCB9CisgICAgICAgICAgICBsZWF2ZVRoZUZpZWxkKCkKKyAgICAgICAgICAgIFhDVEFzc2VydFRydWUoc3RhZ2UudGFrZXNQYXN0ZSgpKQorICAgICAgICAgICAgWENUQXNzZXJ0RXF1YWwoZWRpdG9yLnN0cmluZywgImNvcGllZCIpCisgICAgICAgICAgICBYQ1RBc3NlcnRUcnVlKHdpbmRvdy5mb2N1c1RhcmdldCA9PT0gKGlzVGFrZW4gPyBuaWwgOiBtZXNzYWdlKSkKKyAgICAgICAgfQorICAgIH0KIH0KICNlbmRpZgpkaWZmIC0tZ2l0IGEvU291cmNlcy9Mb29tQ29yZS9UZXh0QnVpbHRpbnMuc3dpZnQgYi9Tb3VyY2VzL0xvb21Db3JlL1RleHRCdWlsdGlucy5zd2lmdAppbmRleCAyM2ZiOGNmYjExLi41NzVkMzIzZGE0IDEwMDY0NAotLS0gYS9Tb3VyY2VzL0xvb21Db3JlL1RleHRCdWlsdGlucy5zd2lmdAorKysgYi9Tb3VyY2VzL0xvb21Db3JlL1RleHRCdWlsdGlucy5zd2lmdApAQCAtMTI4LDI1ICsxMjgsNiBAQCBwdWJsaWMgZW51bSBMb29tVGV4dCB7CiAgICAgICAgIHJldHVybiBjaGFuZ2VkID8gVk0uc3RyaW5nKGxvd2VyZWQpIDogc2FtZSh2YWx1ZSwgdGV4dCkKICAgICB9CiAKLSAgICBAYXZhaWxhYmxlKG1hY09TIDI2LCAqKQotICAgIHN0YXRpYyBmdW5jIGtlZXBzTG93ZXJTY3JpcHRzKF8gdGV4dDogU3RyaW5nKSAtPiBCb29sIHsKLSAgICAgICAgbGV0IHV0ZjggPSB0ZXh0LnV0ZjgKLSAgICAgICAgbGV0IGJ5dGVzID0gdXRmOC5zcGFuCi0gICAgICAgIHZhciBpID0gMAotICAgICAgICB3aGlsZSBpIDwgYnl0ZXMuY291bnQgewotICAgICAgICAgICAgbGV0IGxlYWQgPSBieXRlc1tpXQotICAgICAgICAgICAgaWYgbGVhZCA8IDB4ODAgewotICAgICAgICAgICAgICAgIGlmIGxlYWQgJi0gNjUgPCAyNiB7IHJldHVybiBmYWxzZSB9Ci0gICAgICAgICAgICAgICAgaSArPSAxCi0gICAgICAgICAgICAgICAgY29udGludWUKLSAgICAgICAgICAgIH0KLSAgICAgICAgICAgIGxldCB3aWR0aCA9IHVuY2hhbmdlZFdpZHRoKGxlYWQsIGJ5dGVzW2kgKyAxXSkKLSAgICAgICAgICAgIGd1YXJkIHdpZHRoID4gMCBlbHNlIHsgcmV0dXJuIGZhbHNlIH0KLSAgICAgICAgICAgIGkgKz0gd2lkdGgKLSAgICAgICAgfQotICAgICAgICByZXR1cm4gdHJ1ZQotICAgIH0KLQogICAgIHByaXZhdGUgc3RhdGljIGZ1bmMgbGF0aW5DYXBpdGFsKF8gbmV4dDogVUludDgpIC0+IEJvb2wgewogICAgICAgICAoMHg4MCAuLi4gMHg5NikuY29udGFpbnMobmV4dCkgfHwgKDB4OTggLi4uIDB4OUUpLmNvbnRhaW5zKG5leHQpCiAgICAgfQpkaWZmIC0tZ2l0IGEvU291cmNlcy9Mb29tVUkvUG9ydGFibGUvV2luZG93Um91dGVyLnN3aWZ0IGIvU291cmNlcy9Mb29tVUkvUG9ydGFibGUvV2luZG93Um91dGVyLnN3aWZ0CmluZGV4IGE2ZmZkMmI5Y2QuLjg1MmRiYzU0NDIgMTAwNjQ0Ci0tLSBhL1NvdXJjZXMvTG9vbVVJL1BvcnRhYmxlL1dpbmRvd1JvdXRlci5zd2lmdAorKysgYi9Tb3VyY2VzL0xvb21VSS9Qb3J0YWJsZS9XaW5kb3dSb3V0ZXIuc3dpZnQKQEAgLTMyLDcgKzMyLDcgQEAgZXh0ZW5zaW9uIExvb21WaWV3V2luZG93OiBMb29tUm91dGVkV2luZG93IHsKICAgICAgICAgZm9yIHRhcmdldCBpbiByb3V0ZXIucmVzcG9uZGVyVGFyZ2V0cyhmb3I6IGV2ZW50KSB7CiAgICAgICAgICAgICBndWFyZCBsZXQgdGFyZ2V0ID0gdGFyZ2V0KCksIHRhcmdldCAhPT0gZm9jdXNUYXJnZXQgZWxzZSB7IHJldHVybiB9CiAgICAgICAgICAgICBpZiBsZXQgdmlldyA9ICh0YXJnZXQgYXM/IExvb21WaWV3SW5wdXQpPy52aWV3ID8/IHRhcmdldCBhcz8gTG9vbUhvc3RWaWV3LCB2aWV3LndpbmRvdyAhPT0gc2VsZiB7IGNvbnRpbnVlIH0KLSAgICAgICAgICAgIG1ha2VGaXJzdFJlc3BvbmRlcih0YXJnZXQpCisgICAgICAgICAgICBpZiAoKHRhcmdldCBhcz8gTG9vbVZpZXcpPy5kb2N1bWVudFRleHRJbnB1dCBhcz8gTG9vbVRleHRFZGl0b3IpPy5pc0VkaXRhYmxlICE9IGZhbHNlIHsgbWFrZUZpcnN0UmVzcG9uZGVyKHRhcmdldCkgfQogICAgICAgICAgICAgcmV0dXJuCiAgICAgICAgIH0KICAgICB9CmRpZmYgLS1naXQgYS9Tb3VyY2VzL0xvb21VSS9SZW5kZXJlci9EZXNrdG9wU3RhZ2Uuc3dpZnQgYi9Tb3VyY2VzL0xvb21VSS9SZW5kZXJlci9EZXNrdG9wU3RhZ2Uuc3dpZnQKaW5kZXggZTNiYTc0OWU0ZS4uNTQ0ZTM3OTRlMSAxMDA2NDQKLS0tIGEvU291cmNlcy9Mb29tVUkvUmVuZGVyZXIvRGVza3RvcFN0YWdlLnN3aWZ0CisrKyBiL1NvdXJjZXMvTG9vbVVJL1JlbmRlcmVyL0Rlc2t0b3BTdGFnZS5zd2lmdApAQCAtMTE0NCw3ICsxMTQ0LDEyIEBAIHB1YmxpYyBmaW5hbCBjbGFzcyBEZXNrdG9wU3RhZ2U6IExvb21XaW5kb3dTeXN0ZW0gewogICAgIHB1YmxpYyB2YXIgaXNUeXBpbmc6IEJvb2wgeyBlZGl0aW5nICE9IG5pbCB9CiAgICAgcHVibGljIHZhciB0YWtlc1R5cGluZzogQm9vbCB7IGlzVHlwaW5nICYmIFJlbmRlcldpbmRvd3MuY3VycmVudC5zY3JlZW4/LnNob3dzTWVudSAhPSB0cnVlIH0KIAotICAgIHB1YmxpYyBmdW5jIHRha2VzUGFzdGUoKSAtPiBCb29sIHsgdGFrZXNUeXBpbmcgJiYgZWRpdGluZz8uaW5wdXQucGVyZm9ybUNvbW1hbmQoInBhc3RlOiIpID09IHRydWUgfQorICAgIHB1YmxpYyBmdW5jIHRha2VzUGFzdGUoKSAtPiBCb29sIHsKKyAgICAgICAgZ3VhcmQgUmVuZGVyV2luZG93cy5jdXJyZW50LnNjcmVlbj8uc2hvd3NNZW51ICE9IHRydWUgZWxzZSB7IHJldHVybiBmYWxzZSB9CisgICAgICAgIGlmIHRha2VzS2V5KCJ2IiwgbW9kaWZpZXJzOiAxNikgeyByZXR1cm4gdHJ1ZSB9CisgICAgICAgIGlmICFob2xkc1RleHQgeyB3aW5kb3cuYXBwbHlSZXNwb25kZXIoZm9yOiBuaWwpIH0KKyAgICAgICAgcmV0dXJuIGVkaXRpbmc/LmlucHV0LnBlcmZvcm1Db21tYW5kKCJwYXN0ZToiKSA9PSB0cnVlCisgICAgfQogCiAgICAgcHVibGljIGZ1bmMgb3BlbkZvY3VzZWRNZW51KCkgLT4gQm9vbCB7CiAgICAgICAgIGd1YXJkIHRha2VzVHlwaW5nLCBsZXQgKHZpZXcsIGlucHV0KSA9IGVkaXRpbmcsIGxldCBvcGVucyA9IHZpZXcub25Ib3N0U2Vjb25kYXJ5UG9pbnRlciBlbHNlIHsgcmV0dXJuIGZhbHNlIH0KZGlmZiAtLWdpdCBhL1Rlc3RzL0xvb21UZXN0cy9TdHJpbmdCdWlsdGluVGVzdHMuc3dpZnQgYi9UZXN0cy9Mb29tVGVzdHMvU3RyaW5nQnVpbHRpblRlc3RzLnN3aWZ0CmluZGV4IDM3N2JjNWJjNDkuLmQ0NmM2ZmRkMzYgMTAwNjQ0Ci0tLSBhL1Rlc3RzL0xvb21UZXN0cy9TdHJpbmdCdWlsdGluVGVzdHMuc3dpZnQKKysrIGIvVGVzdHMvTG9vbVRlc3RzL1N0cmluZ0J1aWx0aW5UZXN0cy5zd2lmdApAQCAtMzMwLDE4ICszMzAsOSBAQCBmaW5hbCBjbGFzcyBTdHJpbmdCdWlsdGluVGVzdHM6IFhDVGVzdENhc2UgewogICAgIH0KIAogICAgIGZ1bmMgdGVzdExvd2VyY2FzZVNjYW5Db250aW51ZXNQYXN0VW5jaGFuZ2VkU2NyaXB0cygpIHsKLSAgICAgICAgZ3VhcmQgI2F2YWlsYWJsZShtYWNPUyAyNiwgKikgZWxzZSB7IHJldHVybiB9CiAgICAgICAgIGxldCBwcmVmaXggPSAibWVldGluZyDQv9GA0LjQstC10YIg2LnZhtiv2YXYpyDml6XmnKzoqp4g44OG44K544OIIPCfkY3wn4+9IgotICAgICAgICBYQ1RBc3NlcnRUcnVlKExvb21UZXh0LmtlZXBzTG93ZXJTY3JpcHRzKHByZWZpeCkpCi0gICAgICAgIGZvciBjb2RlIGluIDB4ODAuLi4weEZGIHsKLSAgICAgICAgICAgIGxldCB0ZXh0ID0gcHJlZml4ICsgU3RyaW5nKFVuaWNvZGUuU2NhbGFyKFVJbnQ4KGNvZGUpKSkKLSAgICAgICAgICAgIGxldCBsb3dlcmVkID0gdGV4dC5sb3dlcmNhc2VkKCkKLSAgICAgICAgICAgIFhDVEFzc2VydEVxdWFsKExvb21UZXh0LmtlZXBzTG93ZXJTY3JpcHRzKHRleHQpLCB0ZXh0LnV0ZjguZWxlbWVudHNFcXVhbChsb3dlcmVkLnV0ZjgpLCB0ZXh0KQotICAgICAgICAgICAgYXNzZXJ0U2FtZShjYWxsKC5sb3dlciwgLnN0cmluZyh0ZXh0KSksIFZNLnN0cmluZyhsb3dlcmVkKSwgdGV4dCkKLSAgICAgICAgfQotICAgICAgICBmb3Igc3VmZml4IGluIFsiQSIsICLQryIsICLQgSIsICLEsCIsICLOoyIsICLDiSIsICLhup4iXSB7CisgICAgICAgIGZvciBzdWZmaXggaW4gKDB4ODAuLi4weEZGKS5tYXAoeyBTdHJpbmcoVW5pY29kZS5TY2FsYXIoVUludDgoJDApKSkgfSkgKyBbIkEiLCAi0K8iLCAi0IEiLCAixLAiLCAizqMiLCAiw4kiLCAi4bqeIl0gewogICAgICAgICAgICAgbGV0IHRleHQgPSBwcmVmaXggKyBzdWZmaXgKLSAgICAgICAgICAgIFhDVEFzc2VydEZhbHNlKExvb21UZXh0LmtlZXBzTG93ZXJTY3JpcHRzKHRleHQpKQogICAgICAgICAgICAgYXNzZXJ0U2FtZShjYWxsKC5sb3dlciwgLnN0cmluZyh0ZXh0KSksIFZNLnN0cmluZyh0ZXh0Lmxvd2VyY2FzZWQoKSksIHRleHQpCiAgICAgICAgIH0KICAgICB9Cg== | base64 -d > /tmp/v.diff
+          git -C packages/Loom apply --include='Sources/LoomUI/*' /tmp/v.diff && git -C packages/Loom diff --stat | sed 's/^/FACT /'
       - name: More sources
         run: git submodule update --init --depth 1 -- third-party/widget-sandbox third-party/twidget submodules/libprisma submodules/tlottie submodules/tinyasr
       - name: Engine
@@ -259,135 +123,3 @@ jobs:
           tar -chzf /tmp/iv.tar.gz --exclude='*.o' --exclude='*.swiftmodule' --exclude='*.a' --exclude='*.build' -C "$(dirname "$app")" . -C "$CALLS" lib -C "$LOOM_HOST_LIBRARY" $(cd "$LOOM_HOST_LIBRARY" && ls *.so)
       - uses: actions/upload-artifact@v4
         with: { name: 'app-${{ matrix.name }}', path: /tmp/iv.tar.gz }
-  windows:
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        include:
-          - { os: windows-2022, package: PollResultsUI, args: "OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1", engine: "1", ref: "346dd9a710715be8c76150b876bc32e4e68634ce" }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - run: git config --global core.longpaths true && git config --global core.symlinks true
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          ref: ${{ matrix.ref }}
-      - id: swift
-        continue-on-error: true
-        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
-        with:
-          swift-version: swift-6.4.4-release
-          swift-build: 6.4.4-RELEASE
-          installer-args: ${{ matrix.args }}
-      - if: steps.swift.outcome == 'failure'
-        run: sleep 90
-      - if: steps.swift.outcome == 'failure'
-        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
-        with:
-          swift-version: swift-6.4.4-release
-          swift-build: 6.4.4-RELEASE
-          installer-args: ${{ matrix.args }}
-      - name: Linux libraries
-        if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang-18 lld-18 lld llvm-18 cmake ninja-build meson gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
-      - name: Sources
-        run: |
-          git config --global url."https://github.com/".insteadOf "git@github.com:"
-          git submodule update --init --depth 1 -- packages/Loom
-          [ -n "${{ matrix.engine }}" ] || exit 0
-          rm -rf submodules/telegram-ios
-          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
-          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
-      - name: More sources
-        run: git submodule update --init --depth 1 -- third-party/widget-sandbox third-party/twidget submodules/libprisma submodules/tlottie
-      - if: matrix.package == 'TelegramHost'
-        run: |
-          F=packages/TelegramHost/Tests/TelegramTests/AccountMediaTests.swift
-          sed -i 's/^import InputDataUI$/@testable import InputDataUI/' $F; echo "FACT testable $(grep -c '^@testable import InputDataUI' $F)"
-      - name: Engine
-        if: matrix.engine
-        run: |
-          engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
-          python -B tools/engine/stage.py "$engine"
-          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
-          rm -rf "$engine/cache"/lean-*
-          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
-      - name: A library to link with
-        if: matrix.engine
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: |
-          C="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/calls"; mkdir -p "$C/lib"
-          if [ "$RUNNER_OS" = Windows ]; then
-            gh run download 51821527035 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"; ls "$C/lib" | head -20 | sed 's/^/FACT lib /'
-            cygpath -w "$C/lib" >> "$GITHUB_PATH"
-          fi
-          echo "CALLS=$C" >> "$GITHUB_ENV"; echo "CLIENT_CALLS_LIBRARY=$C/lib" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$C/lib" >> "$GITHUB_ENV"
-      - name: The window library
-        if: matrix.package == 'TelegramHost'
-        run: |
-          cd packages/Loom/Devkit/gpui && cargo rustc --locked --release --lib --crate-type cdylib --features capture
-          echo "LOOM_HOST_LIBRARY=$PWD/target/release" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$PWD/target/release" >> "$GITHUB_ENV"
-      - name: The real library
-        if: runner.os == 'Linux' && matrix.engine
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: |
-          set +e
-          [ "$RUNNER_OS" = Windows ] && exit 0
-          for n in $(seq 1 3); do
-            rm -rf /tmp/real; gh run download 51941423495 -R "$GITHUB_REPOSITORY" -n calls-linux -D /tmp/real 2> /dev/null && break; sleep 45
-          done
-          cp -r /tmp/real/. "$CALLS/" && ls -la "$CALLS/lib" | grep call_engine | sed 's/^/FACT real /'
-          printf '#include <stddef.h>\n#include <stdint.h>\n#include <stdbool.h>\nbool call_engine_next_decoder_message(uint64_t d, void *m) { return false; }\nsize_t call_engine_decoder_message_bytes(uint64_t d, uint8_t *b, size_t c) { return 0; }\nvoid call_engine_decoder_answer(uint64_t d, const uint8_t *b, size_t c) {}\nvoid call_engine_decoder_ended(uint64_t d) {}\n' > "$RUNNER_TEMP/decoders.c"
-          for s in next_decoder_message decoder_answer; do nm -D "$CALLS/lib/libcall_engine.so" | grep -q " T call_engine_$s" && echo "FACT has $s" || echo "FACT lacks $s"; done
-          gcc -shared -fPIC -o "$CALLS/lib/libdecoders.so" "$RUNNER_TEMP/decoders.c" && echo "FACT stub built"; exit 0
-      - name: Build
-        run: |
-          set +e +o pipefail
-          if [ "$RUNNER_OS" = Windows ]; then F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
-          elif [ "${{ matrix.package }}" = TelegramHost ]; then F="-Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc -Xlinker -lfreetype -Xlinker -lfontconfig"; echo "VOICE_OPUS_LIBRARY=$CALLS" >> "$GITHUB_ENV"; export VOICE_OPUS_LIBRARY="$CALLS"
-          else F=""; fi
-          case "${{ matrix.package }}" in ChatUI|TelegramHost) F="$F -Xlinker $CALLS/lib/libdecoders.so";; esac
-          echo "F=$F" >> "$GITHUB_ENV"
-          for n in 1 2 3; do
-            swift build --build-tests --package-path packages/${{ matrix.package }} --scratch-path .build/p $F > build.log 2>&1; r=$?
-            sed 's/\x1b\[[0-9;]*m//g' build.log | grep -aE "error:|undefined|cannot find|Build complete" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
-            [ $r = 0 ] && break
-            grep -aqE "\.swift:[0-9]+:[0-9]+: (.\[[0-9;]*m)*error" build.log && break
-            tail -12 build.log | cut -c1-300 | sed "s/^/FACT tail /"
-          done
-          exit $r
-      - name: Resources
-        if: matrix.package == 'TelegramHost'
-        run: |
-          O=$(find .build/p -name TelegramTests.so -o -name 'TelegramTests-test-runner' | head -1 | xargs dirname); echo "FACT out $O"
-          python3 - "$O" <<'Q'
-          import sys
-          from pathlib import Path
-          R=Path.cwd(); o=Path(sys.argv[1])
-          skins=R/"skins/OfficialSkins"; print("FACT skins",skins.exists())
-          r=[*([skins] if skins.exists() else []),*(R/"Resources/tgs").rglob("*.tgs"),*(f for e in ("json","tgs") for f in (R/"Resources/lottie").glob("*."+e)),*(f for d in ("audio","notifies","premium","sounds") for f in (R/"Resources"/d).glob("[!.]*")),*(R/"Resources/data"/n for n in ("PhoneCountries.txt","builtin-wallpaper-svg","mime-types.txt","countries")),R/"Telegram-Mac/Assets.xcassets/AppIcon.appiconset/Logo_64.png",R/"Telegram-Mac/en.lproj"]
-          for f in r:
-              if not (o/f.name).exists(): (o/f.name).symlink_to(f)
-          print("FACT linked",len(r))
-          Q
-      - name: Test
-        run: |
-          set +e +o pipefail
-          P=packages/${{ matrix.package }}
-          if [ "${{ matrix.package }}" = PlatformServices ]; then
-            swift test --skip-build --package-path $P --scratch-path .build/p $F > one.log 2>&1; r=$?
-            grep -aE "error:|Fatal|crashed|Executed [0-9]{3,} tests" one.log | sort -u | cut -c1-420 | sed 's/^/FACT /'; echo "FACT whole exit=$r"; exit $r
-          fi
-          for c in $(swift test list --skip-build --package-path $P --scratch-path .build/p $F 2>/dev/null | tr -d '\r' | grep -oE "^[A-Za-z]+\.[A-Za-z0-9]+" | sort -u); do
-            timeout 500 swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "$c/" > one.log 2>&1; r=$?
-            echo $c >> all.txt; echo "FACT CLASS $c exit=$r $(grep -aoE "Executed [1-9][0-9]* tests?, with.*failures?|Test run with [1-9].*" one.log | sort -u | tr '\n' ';')"
-            [ $r = 0 ] || { grep -aE "error:|Fatal|crashed" one.log | cut -c1-420 | tail -25 | sed 's/^/FACT    /'; bad=1; }
-          done
-          [ "${{ matrix.package }}" = TelegramHost ] && for t in testAnIncomingCallRingsInOneWindowIsAnsweredAndLeavesNothingAfterItsEnd testTheCallButtonOfAChatStartsACallAndASecondCallIsMissed; do swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "AccountMediaTests/$t" > one.log 2>&1; echo "FACT ALONE $t $? $(grep -aE 'error:' one.log | cut -c1-300 | head -4)"; done
-          [ "${{ matrix.package }}" = ModelPreviewUI ] && for n in 1 2 3 4 5 6 7 8 9 10; do swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "ModelPreviewLoaderTests/" > one.log 2>&1; echo "FACT AGAIN $n exit=$? $(grep -aE 'error:' one.log | grep -oE 'Tests.swift:[0-9]+: error.{0,900}' | head -2 | tr '\n' ' ')"; done
-          n=$(cat all.txt 2>/dev/null | wc -l); echo "FACT classes $n"; [ $n -gt 0 ] || bad=1; exit ${bad:-0}
