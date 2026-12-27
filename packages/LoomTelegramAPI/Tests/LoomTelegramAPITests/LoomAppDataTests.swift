@@ -232,7 +232,7 @@ final class LoomAppDataTests: XCTestCase {
             (.notificationException, "notifications"), (.notificationSounds, "notifications"), (.sessions, "sessions"), (.session, "sessions"), (.webSessions, "sessions"),
             (.inviteLink, "invites"), (.inviteLinks, "invites"), (.inviteLinkDetails, "invites"), (.joinRequests, "invites"),
             (.businessHours, "business"), (.businessRecipients, "business"), (.businessMessage, "business"), (.searchBots, "business"), (.greetingSticker, "business"),
-            (.viewerStats, "storyViewers"), (.viewers, "storyViewers"), (.audienceNames, "storyPost"), (.albumStories, "storyAlbum"), (.mediaPanel, "storyMedia"), (.mediaGrid, "storyMedia"), (.languages, "language"),
+            (.viewerStats, "storyViewers"), (.viewers, "storyViewers"), (.audienceNames, "storyPost"), (.albumStories, "storyAlbum"), (.mediaPanel, "storyMedia"), (.mediaGrid, "storyMedia"), (.languages, "language"), (.nightSchedule, "night"), (.nightThemes, "night"), (.settingsCatalog, "settings.sidebar"),
             (.proxySettings, "proxy.connections"), (.proxyServers, "proxy.connections"), (.proxyPreview, "proxy.editor"), (.proxyPing, "proxy.offer"),
             (.lockdown, "lockdown"), (.lockdownPrivacy, "lockdown"),
             (.folderCounts, "folder.sharing"), (.invitations, "folder.sharing"), (.linkPeers, "folder.sharelink"),
@@ -252,7 +252,7 @@ final class LoomAppDataTests: XCTestCase {
             (.checkNewPasscode, "passcodeForm"), (.verifyCurrentPasscode, "passcodeForm"), (.applyPasscode, "passcodeForm"), (.measurePasscode, "passcodeForm"),
             (.toggleNotification, "notifications"), (.setExceptionStories, "notifications"), (.removeExceptions, "notifications"), (.setNotificationTone, "notifications"), (.renameDevice, "sessions"), (.reloadSessions, "sessions"),
             (.moreInviteLinks, "invites"), (.reviewJoinRequest, "invites"), (.setBusinessMessage, "business"), (.setChatbot, "business"),
-            (.postStory, "storyPost"), (.savePostPreferences, "storyPost"), (.submitAlbumStories, "storyAlbum"), (.mediaLoadMore, "storyMedia"), (.removeLanguage, "language"), (.dismissLanguageSuggestion, "language"), (.toggleRTL, "language"),
+            (.postStory, "storyPost"), (.savePostPreferences, "storyPost"), (.submitAlbumStories, "storyAlbum"), (.mediaLoadMore, "storyMedia"), (.removeLanguage, "language"), (.dismissLanguageSuggestion, "language"), (.toggleRTL, "language"), (.setNightTheme, "night"), (.setNightMode, "night"), (.setNightHours, "night"), (.clearRecentSettings, "settings.sidebar"),
             (.importProxyClipboard, "proxy.connections"), (.connectProxy, "proxy.connections"), (.editProxy, "proxy.connections"), (.saveProxy, "proxy.editor"), (.copyProxyLink, "proxy.editor"), (.addProxy, "proxy.offer"),
             (.enableLockdown, "lockdown"), (.disableLockdown, "lockdown"), (.setLockdownRule, "lockdown"),
             (.confirmDissolve, "confirmSlider"), (.confirmSlide, "confirmSlider"), (.confirmInteracting, "confirmSlider"),
@@ -260,7 +260,7 @@ final class LoomAppDataTests: XCTestCase {
             (.leaveFolder, "folder.sharing"),
         ]
         for (action, host) in hostedActions { XCTAssertEqual(action.hostKey, host, action.rawValue) }
-        XCTAssertEqual([LoomAppDataWrite.installSet, .createInviteLink, .createBusinessLink, .applyLanguage, .setContactsOnly].map(\.hostKey), ["stickerGrid", "invites", "business", "language", "lockdown"])
+        XCTAssertEqual([LoomAppDataWrite.installSet, .createInviteLink, .createBusinessLink, .applyLanguage, .setContactsOnly, .locateNight, .openSetting].map(\.hostKey), ["stickerGrid", "invites", "business", "language", "lockdown", "night", "settings.sidebar"])
         for write in [LoomAppDataWrite.setSessionTTL, .terminateOthers, .terminateSession, .setAcceptance, .removeWebSession, .removeAllWebSessions] { XCTAssertEqual(write.hostKey, "sessions", write.rawValue) }
         for write in [LoomAppDataWrite.joinFolderInvite, .exportLink, .removeLink] { XCTAssertEqual(write.hostKey, "folder.sharing", write.rawValue) }
         for write in [LoomAppDataWrite.editLink, .deleteLink] { XCTAssertEqual(write.hostKey, "folder.sharelink", write.rawValue) }
