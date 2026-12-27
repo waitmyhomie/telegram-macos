@@ -206,7 +206,7 @@ public final class AppearanceAssets: LoomBoundLibrary {
             self.reportThemeMode(source, systemBased: settings.systemBased)
             if autoNight {
                 let disable = updateAutoNightSettingsInteractively(accountManager: self.accountManager) {
-                    $0.withUpdatedSystemBased(false).withUpdatedSchedule(nil)
+                    $0.with(\.systemBased, false).with(\.schedule, nil)
                 } |> deliverOnMainQueue
                 _ = disable.start(next: { self.apply(source, call: call) })
             } else {
