@@ -170,6 +170,7 @@ public enum OfflineAccountSeed {
         }
         populateGroup(transaction: transaction, timestamp: now)
         populateChannel(transaction: transaction, timestamp: now)
+        populateTopics(transaction: transaction, timestamp: now)
         populateStickers(transaction: transaction)
         if ProcessInfo.processInfo.environment["TG_OFFLINE_SEED_MESSAGES"] == "1" {
             populateMessageGroup(transaction: transaction, timestamp: now)
@@ -308,6 +309,27 @@ public enum OfflineAccountSeed {
         }
         let _ = transaction.addMessages(messages, location: .UpperHistoryBlock)
         transaction.closeHistoryRange(peerId: channelId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... Int32.max)
+    }
+
+    private static func populateTopics(transaction: Transaction, timestamp: Int32) {
+        let forumId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(7_770_300))
+        let forum = TelegramChannel(id: forumId, accessHash: .personal(forumId.toInt64()), title: "Lab Topics", username: nil, photo: [], creationDate: timestamp - 7200, version: 0,
+                                    participationStatus: .member, info: .group(.init(flags: [])), flags: [.isForum], restrictionInfo: nil, adminRights: nil, bannedRights: nil,
+                                    defaultBannedRights: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil,
+                                    emojiStatus: nil, approximateBoostLevel: nil, subscriptionUntilDate: nil, verificationIconFileId: nil, sendPaidMessageStars: nil, linkedMonoforumId: nil)
+        transaction.updatePeersInternal([forum], update: { _, updated in updated })
+        transaction.updatePeerChatListInclusion(forumId, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: nil))
+        transaction.setPeerThreadCombinedState(peerId: forumId, state: StoredPeerThreadCombinedState(data: CodableEntry(data: Data()), validIndexBoundary: .init(timestamp: 0, threadId: 0, messageId: 1)))
+        for (index, title) in ["Oslo", "Résumé tips", "Фёдор", "Cafe menu", "Café"].enumerated() {
+            let id = Int32(20 + index), threadId = Int64(5 + index)
+            let _ = transaction.addMessages([StoreMessage(id: MessageId(peerId: forumId, namespace: Namespaces.Message.Cloud, id: id), customStableId: nil, globallyUniqueId: nil, groupingKey: nil,
+                                                          threadId: threadId, timestamp: timestamp - 600 + id, flags: [.Incoming], tags: [], globalTags: [], localTags: [], forwardInfo: nil,
+                                                          authorId: friendId, text: "Written in " + title, attributes: [], media: [])], location: .UpperHistoryBlock)
+            let data = MessageHistoryThreadData(creationDate: timestamp - 7200, isOwnedByMe: false, author: friendId, info: .init(title: title, icon: nil, iconColor: 0x6FB9F0), incomingUnreadCount: 0, isMarkedUnread: false, maxIncomingReadId: id, maxKnownMessageId: id, maxOutgoingReadId: 0, isClosed: false, isHidden: false, notificationSettings: .defaultSettings, isMessageFeeRemoved: false)
+            guard let entry = CodableEntry(data) else { continue }
+            transaction.setMessageHistoryThreadInfo(peerId: forumId, threadId: threadId, info: StoredMessageHistoryThreadInfo(data: entry, summary: .init(totalUnreadCount: 0, isMarkedUnread: false, mutedUntil: nil, maxOutgoingReadId: 0)))
+        }
+        transaction.closeHistoryRange(peerId: forumId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... Int32.max)
     }
 
     private static func sampleStory(peerId: PeerId, id: Int32, media: Media, text: String, timestamp: Int32, expiration: Int32) -> Stories.StoredItem {
