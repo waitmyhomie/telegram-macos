@@ -8,3 +8,6 @@ edit(h+'Cargo.toml',lambda s:s.replace('[dependencies]\n','[dependencies]\nteleg
 edit(h+'src/lib.rs',lambda s:s+'\npub use telegram_rust;\n')
 edit('packages/TelegramHost/Android/build.sh',lambda s:s.replace('build --release --locked -p loomhost','build --release -p loomhost'))
 edit('packages/WebAppUI/Sources/MiniAppSecurity/MiniAppBridgeRules.swift',lambda s:s.replace('miniAppBoolClass !== miniAppNumClass','ObjectIdentifier(miniAppBoolClass) != ObjectIdentifier(miniAppNumClass)').replace('type(of: n) === miniAppBoolClass','ObjectIdentifier(type(of: n)) == ObjectIdentifier(miniAppBoolClass)'))
+only='[.unsafeFlags(["-L", %s], .when(platforms: [.linux])), .linkedLibrary("loom_bridge", .when(platforms: [.linux]))]'
+edit('packages/Loom/Package.swift',lambda s:s.replace('let programLink: [LinkerSetting] = portableOnly ? [] :','let programLink: [LinkerSetting] = portableOnly ? '+only%'rustLibrary'+' :',1))
+edit('packages/TelegramRust/Package.swift',lambda s:s.replace('isInsideWindowLibrary ? [] : link','isInsideWindowLibrary ? '+only%'library'+' : link',1))

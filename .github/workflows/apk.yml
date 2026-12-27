@@ -54,6 +54,8 @@ jobs:
           df -h /; free -g
       - name: Engine
         run: python3 -B tools/engine/stage.py "$RUNNER_TEMP/engine"
+      - name: The Rust library for the tools of the build
+        run: cargo fetch --locked --manifest-path rust/app/Cargo.toml && bash rust/app/build.sh && ls -la rust/app/build | sed 's/^/FACT /'
       - name: App
         run: |
           set +e +o pipefail
