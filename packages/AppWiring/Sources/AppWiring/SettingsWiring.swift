@@ -44,14 +44,6 @@ extension LoomAppDataAccountHooks {
         themeCommand = AppearanceAssets.perform
         previewTheme = AppearanceThemeDraft.observe
         applyTheme = AppearanceThemeDraft.apply
-        nightThemes = { [weak context] data in context.map { LoomThemeThumbnails.catalog(data, context: $0) } ?? .complete() }
-        nightTheme = LoomThemeThumbnails.preferredTheme
-        nightModeChanged = SettingsUI.nightModeChanged
-        settingsCatalog = { [weak context] recent in context.map { SettingsAgentSearch.catalog(context: $0, recent: recent) } ?? .complete() }
-        openSetting = { [weak context] id, index, call in
-            guard let context else { return call.reply() }
-            SettingsAgentSearch.openResult(context: context, id: id, index: index, call: call)
-        }
         themeDraft = { [manager = context.sharedContext.accountManager] call, title in
             if let title { return AppearanceThemeDraft.upload(call, title: title) }
             let palette = theme.colors.withUpdatedWallpaper(theme.wallpaper.paletteWallpaper)

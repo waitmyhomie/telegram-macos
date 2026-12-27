@@ -13,14 +13,9 @@ func settingsSearchRecentItemValue(_ key: MemoryBuffer) -> Int64 {
 }
 
 final class RecentSettingsSearchQueryItem: Codable {
-    init() {
-    }
-    
-    init(from decoder: Decoder) throws {
-    }
-    
-    func encode(to encoder: Encoder) throws {
-    }
+    init() {}
+    init(from decoder: Decoder) throws {}
+    func encode(to encoder: Encoder) throws {}
 }
 
 extension TelegramEngine {
@@ -33,17 +28,18 @@ extension TelegramEngine {
         }).start()
     }
 
+    func clearRecentSettingsSearchItems() {
+        _ = account.postbox.transaction { $0.replaceOrderedItemListItems(collectionId: ApplicationSpecificOrderedItemListCollectionId.settingsSearchRecentItems, items: []) }.startStandalone()
+    }
+
     func settingsSearchRecentItems() -> Signal<[SettingsSearchableItemId], NoError> {
-        let postbox = account.postbox
-        return postbox.combinedView(keys: [.orderedItemList(id: ApplicationSpecificOrderedItemListCollectionId.settingsSearchRecentItems)])
-        |> mapToSignal { view -> Signal<[SettingsSearchableItemId], NoError> in
-            return postbox.transaction { _ -> [SettingsSearchableItemId] in
-                let view = view.views[.orderedItemList(id: ApplicationSpecificOrderedItemListCollectionId.settingsSearchRecentItems)] as? OrderedItemListView
-                return view?.items.compactMap { item in
-                    let id = SettingsSearchableItemId(index: settingsSearchRecentItemValue(item.id))
-                    return id == .appearance(6) ? .appearance(7) : id
-                } ?? []
-            }
+        account.postbox.combinedView(keys: [.orderedItemList(id: ApplicationSpecificOrderedItemListCollectionId.settingsSearchRecentItems)])
+        |> map { view in
+            let view = view.views[.orderedItemList(id: ApplicationSpecificOrderedItemListCollectionId.settingsSearchRecentItems)] as? OrderedItemListView
+            return view?.items.compactMap { item in
+                let id = SettingsSearchableItemId(index: settingsSearchRecentItemValue(item.id))
+                return id == .appearance(6) ? .appearance(7) : id
+            } ?? []
         }
     }
 }

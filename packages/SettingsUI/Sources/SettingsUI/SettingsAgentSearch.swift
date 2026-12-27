@@ -13,32 +13,6 @@ public struct SettingsAgentItem: Equatable {
 }
 
 public enum SettingsAgentSearch {
-    public static func catalog<Context: AccountContextProtocol>(context: Context, recent: Bool) -> Signal<(Value, (LoomCall) -> Void), NoError> {
-        let entries = settingsSearchableItems(context: context)
-        let menu = recent ? Signal<[SettingsSearchableItem<Context>]?, NoError>.single(nil) |> then(entries |> map(Optional.some)) : entries |> map(Optional.some)
-        let faq: Signal<[SettingsSearchableItem<Context>], NoError> = .single([]) |> then(recent && LoomSkinHost.token("accountInfoLayout", screen: "settings.root") != 1 ? .complete() : faqSearchableItems(context: context))
-        let history: Signal<[SettingsSearchableItemId]?, NoError> = recent ? context.engine.settingsSearchRecentItems() |> map(Optional.some) : .single(nil)
-        return combineLatest(menu, faq, history) |> map { items, questions, ids in
-            let record: Value = ["items": items.map { .list($0.map(\.value)) } ?? .null,
-                                 "faq": .list(questions.map(\.value)), "recentIds": ids.map { .list($0.map { .string(String($0.index)) }) } ?? .null]
-            return (record, { call in
-                guard let items, let root: SettingsRootData<Context> = call.ownerScreen?.hostObject("settings.root") else { return }
-                root.catalog = items + questions
-            })
-        }
-    }
-
-    public static func openResult<Context: AccountContextProtocol>(context: Context, id: Int64, index: Int?, call: LoomCall) {
-        guard let root: SettingsRootData<Context> = call.ownerScreen?.hostObject("settings.root"),
-              let position = index ?? root.catalog.firstIndex(where: { $0.id.index == id }), root.catalog.indices.contains(position) else { return call.reply() }
-        let item = root.catalog[position]
-        guard item.id.index == id else { return call.reply() }
-        context.engine.addRecentSettingsSearchItem(item.id)
-        if let load = item.load { return call.complete(load(context), value: { $0 }) }
-        item.open(context, context.bindings.rootNavigation()) { presentSettingsSearchController($0, context: context) }
-        call.reply()
-    }
-
     public static func search<Context: AccountContextProtocol>(context: Context, query: String, limit: Int = 15) -> Signal<[SettingsAgentItem], NoError> {
         return settingsSearchableItems(context: context)
             |> take(1)

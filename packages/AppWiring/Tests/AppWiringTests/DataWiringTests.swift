@@ -137,6 +137,35 @@ final class DataWiringTests: WiringTestCase {
         waitUntil("Without the server in use the proxy is off") { shows([2], active: nil) && settings == [false, true] }
     }
 
+    func testTheSearchOfTheSettingsOpensAResultAndRemembersIt() throws {
+        let context = try account(), root = SettingsRootLoom(context: context, data: SettingsRootData(context: context))
+        var items: [LoomRecord] = [], recent: Value?, answers: [Value?] = []
+        context.sharedContext.openAccounts.start()
+        let stop = root.observe(try XCTUnwrap(LoomReadRequest(.settingsCatalog, ["recent"])), call: LoomCall { _, _ in }) {
+            guard case let .record(fields) = $0 else { return }
+            items = fields["items"]?.asList?.compactMap { if case let .record(item) = $0 { item } else { nil } } ?? []
+            recent = fields["recentIds"]
+        }
+        defer { stop() }
+        waitUntil("The settings are listed") { !items.isEmpty && recent == [] }
+        func item(_ kind: Value) throws -> (id: Value, index: Int, screen: String) {
+            let index = try XCTUnwrap(items.firstIndex { if case let .record(route)? = $0["route"] { route["kind"] == kind } else { false } })
+            guard case let .record(route)? = items[index]["route"] else { return (.null, index, "") }
+            return (try XCTUnwrap(items[index]["id"]), index, route["screen"]?.text ?? "")
+        }
+        func open(_ id: Value, _ index: Value) throws { root.write(try XCTUnwrap(LoomWriteRequest(.openSetting, [id, index])), call: LoomCall(token: LoomCallToken { answers.append(try? $0.get()) }) { _, _ in }) }
+        let page = try item("screen"), support = try item("support")
+        watch(page.screen)
+        try open(page.id, .int(support.index))
+        XCTAssertTrue(OpenedScreen.opened.isEmpty)
+        try open(page.id, .null)
+        waitUntil("The page is opened and remembered") { OpenedScreen.opened.map(\.id) == [page.screen] && recent == [page.id] }
+        try open(support.id, .int(support.index))
+        waitUntil("Support asks first") { answers == [.null, .null, "ask"] && recent == [support.id, page.id] }
+        root.perform(try XCTUnwrap(LoomActionRequest(.clearRecentSettings, [])), call: LoomCall { _, _ in })
+        waitUntil("Nothing is remembered") { recent == [] }
+    }
+
     func testTheLanguagePageShowsAndChangesWhatIsStored() throws {
         let context = try account(), mirrored = FastSettings.rightToLeftInterfaceEnabled
         defer { FastSettings.rightToLeftInterfaceEnabled = mirrored }

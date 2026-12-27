@@ -137,9 +137,9 @@ public final class LoomThemeThumbnails: LoomLayeredImageSource {
 }
 
 extension LoomThemeThumbnails {
-    public static func preferredTheme(_ call: LoomCall, _ id: String) -> DefaultTheme? {
-        guard let images = call.ownerScreen?.images as? LoomThemeThumbnails, let source = images.installSource(id) else { return nil }
-        switch source {
+    func preferredTheme(_ id: String) -> DefaultTheme? {
+        switch installSource(id) {
+        case nil: return nil
         case let .local(palette): return DefaultTheme(local: palette.parent, cloud: nil)
         case let .cloud(theme, cached):
             guard let cached else { return nil }
@@ -148,34 +148,32 @@ extension LoomThemeThumbnails {
         }
     }
 
-    public static func catalog(_ input: Signal<(AutoNightThemePreferences, [TelegramTheme]), NoError>, context: any AccountContextProtocol) -> Signal<(Value, (LoomCall) -> Void), NoError> {
-        let thumbnails = LoomThemeThumbnails(context: context, presentation: theme, fallback: (context as? LoomUIContextProviding)?.loomImages)
+    func catalog(_ input: Signal<(AutoNightThemePreferences, [TelegramTheme]), NoError>) -> Signal<Value, NoError> {
         let palettes = [dayClassicPalette, whitePalette, darkPalette, nightAccentPalette, systemPalette, monochromePalette, monochromeDarkPalette]
-        let local: [Value] = palettes.map { ["id": .string($0.name), "parent": .string($0.parent.rawValue), "image": .string(name($0.name))] }
+        let local: [Value] = palettes.map { ["id": .string($0.name), "parent": .string($0.parent.rawValue), "image": .string(Self.name($0.name))] }
         let loaded = Signal<Void, NoError> { subscriber in
             subscriber.putNext(())
-            thumbnails.onLoad = { _ in subscriber.putNext(()) }
-            return ActionDisposable { thumbnails.onLoad = nil }
+            self.onLoad = { _ in subscriber.putNext(()) }
+            return ActionDisposable { self.onLoad = nil }
         }
-        let catalog = combineLatest(queue: .mainQueue(), appearanceSignal, input)
+        return combineLatest(queue: .mainQueue(), appearanceSignal, input)
         |> mapToSignal { appearance, data -> Signal<Value, NoError> in
             let (settings, themes) = data
             let selected = settings.theme.cloud?.cloud
             let cloud = [selected].compactMap { $0 } + themes.filter { $0.file != nil }
-            let sources: [(key: String, source: ThemeSource)] = palettes.map { ($0.name, .local($0, nil)) } + cloud.map { (cloudKey($0), .cloud($0)) }
-            thumbnails.update(sources, presentation: appearance.presentation)
+            let sources: [(key: String, source: ThemeSource)] = palettes.map { ($0.name, .local($0, nil)) } + cloud.map { (Self.cloudKey($0), .cloud($0)) }
+            self.update(sources, presentation: appearance.presentation)
             return loaded |> map {
                 func entry(_ theme: TelegramTheme) -> Value {
-                    let key = cloudKey(theme)
-                    return ["id": .string(key), "title": .string(theme.title), "hasFile": .bool(theme.file != nil), "image": .string(name(key)),
-                            "thumbnail": .bool(thumbnails.hasThumbnail(key)), "installed": .bool(thumbnails.installSource(key) != nil)]
+                    let key = Self.cloudKey(theme)
+                    return ["id": .string(key), "title": .string(theme.title), "hasFile": .bool(theme.file != nil), "image": .string(Self.name(key)),
+                            "thumbnail": .bool(self.hasThumbnail(key)), "installed": .bool(self.installSource(key) != nil)]
                 }
-                return ["local": .list(local), "thumbnailPalettes": thumbnails.palettes(sources), "bubbled": .bool(appearance.presentation.bubbled),
+                return ["local": .list(local), "thumbnailPalettes": self.palettes(sources), "bubbled": .bool(appearance.presentation.bubbled),
                         "cloud": .list(themes.map(entry)), "localParent": .string(settings.theme.local.palette.parent.rawValue),
                         "cloudSelection": selected.map(entry) ?? .null]
             }
         } |> distinctUntilChanged
-        return catalog |> map { value in (value, { call in call.ownerScreen?.images = thumbnails }) }
     }
 
     static func cloudKey(_ theme: TelegramTheme) -> String { "c\(theme.id)" }

@@ -140,7 +140,6 @@ private func settingsRootSource<Context: AccountContextProtocol>(peerView:PeerVi
 }
 
 public final class SettingsRootData<Context: AccountContextProtocol>: AccountPrivacyStore {
-    var catalog: [SettingsSearchableItem<Context>] = []
     private let context: Context
     private let settings: Promise<(AccountPrivacySettings?, (ProxySettings, ConnectionStatus), Bool)> = Promise()
     private let privacy = ValuePromise<AccountPrivacySettings?>(nil, ignoreRepeated: true)
