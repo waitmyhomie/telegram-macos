@@ -1,0 +1,157 @@
+name: Verify packages
+on:
+  push:
+    branches: [theme-bytes-check]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: verify-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - { os: ubuntu-24.04, package: ThemeSettings, args: "", engine: "1", ref: "70a007eface257dcb59aed0988e923ce3342d454" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ matrix.args }}
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang-18 lld-18 lld llvm-18 cmake ninja-build meson gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          [ -n "${{ matrix.engine }}" ] || exit 0
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: More sources
+        run: git submodule update --init --depth 1 -- third-party/widget-sandbox third-party/twidget submodules/libprisma submodules/tlottie
+      - if: matrix.package == 'TelegramHost'
+        run: |
+          F=packages/TelegramHost/Tests/TelegramTests/AccountMediaTests.swift
+          sed -i 's/^import InputDataUI$/@testable import InputDataUI/' $F; echo "FACT testable $(grep -c '^@testable import InputDataUI' $F)"
+      - name: Engine
+        if: matrix.engine
+        run: |
+          engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          python -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: A library to link with
+        if: matrix.engine
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          C="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/calls"; mkdir -p "$C/lib"
+          if [ "$RUNNER_OS" = Windows ]; then
+            gh run download 51821527035 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"; ls "$C/lib" | head -20 | sed 's/^/FACT lib /'
+            cygpath -w "$C/lib" >> "$GITHUB_PATH"
+          fi
+          echo "CALLS=$C" >> "$GITHUB_ENV"; echo "CLIENT_CALLS_LIBRARY=$C/lib" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$C/lib" >> "$GITHUB_ENV"
+      - name: The window library
+        if: matrix.package == 'TelegramHost'
+        run: |
+          cd packages/Loom/Devkit/gpui && cargo rustc --locked --release --lib --crate-type cdylib --features capture
+          echo "LOOM_HOST_LIBRARY=$PWD/target/release" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$PWD/target/release" >> "$GITHUB_ENV"
+      - name: The real library
+        if: runner.os == 'Linux' && matrix.engine
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set +e
+          [ "$RUNNER_OS" = Windows ] && exit 0
+          for n in $(seq 1 3); do
+            rm -rf /tmp/real; gh run download 51941423495 -R "$GITHUB_REPOSITORY" -n calls-linux -D /tmp/real 2> /dev/null && break; sleep 45
+          done
+          cp -r /tmp/real/. "$CALLS/" && ls -la "$CALLS/lib" | grep call_engine | sed 's/^/FACT real /'
+          printf '#include <stddef.h>\n#include <stdint.h>\n#include <stdbool.h>\nbool call_engine_next_decoder_message(uint64_t d, void *m) { return false; }\nsize_t call_engine_decoder_message_bytes(uint64_t d, uint8_t *b, size_t c) { return 0; }\nvoid call_engine_decoder_answer(uint64_t d, const uint8_t *b, size_t c) {}\nvoid call_engine_decoder_ended(uint64_t d) {}\n' > "$RUNNER_TEMP/decoders.c"
+          for s in next_decoder_message decoder_answer; do nm -D "$CALLS/lib/libcall_engine.so" | grep -q " T call_engine_$s" && echo "FACT has $s" || echo "FACT lacks $s"; done
+          gcc -shared -fPIC -o "$CALLS/lib/libdecoders.so" "$RUNNER_TEMP/decoders.c" && echo "FACT stub built"; exit 0
+      - name: Build
+        run: |
+          set +e +o pipefail
+          if [ "$RUNNER_OS" = Windows ]; then F="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          elif [ "${{ matrix.package }}" = TelegramHost ]; then F="-Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc -Xlinker -lfreetype -Xlinker -lfontconfig"; echo "VOICE_OPUS_LIBRARY=$CALLS" >> "$GITHUB_ENV"; export VOICE_OPUS_LIBRARY="$CALLS"
+          else F=""; fi
+          case "${{ matrix.package }}" in ChatUI|TelegramHost) F="$F -Xlinker $CALLS/lib/libdecoders.so";; esac
+          echo "F=$F" >> "$GITHUB_ENV"
+          for n in 1 2 3; do
+            swift build --build-tests --package-path packages/${{ matrix.package }} --scratch-path .build/p $F > build.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' build.log | grep -aE "error:|undefined|cannot find|Build complete" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            grep -aqE "\.swift:[0-9]+:[0-9]+: (.\[[0-9;]*m)*error" build.log && break
+            tail -12 build.log | cut -c1-300 | sed "s/^/FACT tail /"
+          done
+          exit $r
+      - name: Resources
+        if: matrix.package == 'TelegramHost'
+        run: |
+          O=$(find .build/p -name TelegramTests.so -o -name 'TelegramTests-test-runner' | head -1 | xargs dirname); echo "FACT out $O"
+          python3 - "$O" <<'Q'
+          import sys
+          from pathlib import Path
+          R=Path.cwd(); o=Path(sys.argv[1])
+          skins=R/"skins/OfficialSkins"; print("FACT skins",skins.exists())
+          r=[*([skins] if skins.exists() else []),*(R/"Resources/tgs").rglob("*.tgs"),*(f for e in ("json","tgs") for f in (R/"Resources/lottie").glob("*."+e)),*(f for d in ("audio","notifies","premium","sounds") for f in (R/"Resources"/d).glob("[!.]*")),*(R/"Resources/data"/n for n in ("PhoneCountries.txt","builtin-wallpaper-svg","mime-types.txt","countries")),R/"Telegram-Mac/Assets.xcassets/AppIcon.appiconset/Logo_64.png",R/"Telegram-Mac/en.lproj"]
+          for f in r:
+              if not (o/f.name).exists(): (o/f.name).symlink_to(f)
+          print("FACT linked",len(r))
+          Q
+      - name: Test
+        run: |
+          set +e +o pipefail
+          P=packages/${{ matrix.package }}
+          if [ "${{ matrix.package }}" = PlatformServices ]; then
+            swift test --skip-build --package-path $P --scratch-path .build/p $F > one.log 2>&1; r=$?
+            grep -aE "error:|Fatal|crashed|Executed [0-9]{3,} tests" one.log | sort -u | cut -c1-420 | sed 's/^/FACT /'; echo "FACT whole exit=$r"; exit $r
+          fi
+          for c in $(swift test list --skip-build --package-path $P --scratch-path .build/p $F 2>/dev/null | tr -d '\r' | grep -oE "^[A-Za-z]+\.[A-Za-z0-9]+" | sort -u); do
+            timeout 500 swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "$c/" > one.log 2>&1; r=$?
+            echo $c >> all.txt; echo "FACT CLASS $c exit=$r $(grep -aoE "Executed [1-9][0-9]* tests?, with.*failures?|Test run with [1-9].*" one.log | sort -u | tr '\n' ';')"
+            [ $r = 0 ] || { grep -aE "error:|Fatal|crashed" one.log | cut -c1-420 | tail -25 | sed 's/^/FACT    /'; bad=1; }
+          done
+          [ "${{ matrix.package }}" = TelegramHost ] && for t in testAnIncomingCallRingsInOneWindowIsAnsweredAndLeavesNothingAfterItsEnd testTheCallButtonOfAChatStartsACallAndASecondCallIsMissed; do swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "AccountMediaTests/$t" > one.log 2>&1; echo "FACT ALONE $t $? $(grep -aE 'error:' one.log | cut -c1-300 | head -4)"; done
+          [ "${{ matrix.package }}" = ModelPreviewUI ] && for n in 1 2 3 4 5 6 7 8 9 10; do swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "ModelPreviewLoaderTests/" > one.log 2>&1; echo "FACT AGAIN $n exit=$? $(grep -aE 'error:' one.log | grep -oE 'Tests.swift:[0-9]+: error.{0,900}' | head -2 | tr '\n' ' ')"; done
+          n=$(cat all.txt 2>/dev/null | wc -l); echo "FACT classes $n"; [ $n -gt 0 ] || bad=1; exit ${bad:-0}
+      - name: Stored bytes
+        if: matrix.package == 'ThemeSettings' && !cancelled()
+        run: |
+          set +e +o pipefail
+          P=packages/ThemeSettings; T=$P/Tests/ThemeSettingsTests; echo aW1wb3J0IFhDVGVzdAppbXBvcnQgSW5BcHBTZXR0aW5ncwppbXBvcnQgUG9zdGJveAppbXBvcnQgQ29sb3JQYWxldHRlCmltcG9ydCBQbGF0Zm9ybVNlcnZpY2VzCmltcG9ydCBUZWxlZ3JhbUNvcmUKQHRlc3RhYmxlIGltcG9ydCBUaGVtZVNldHRpbmdzCgpmaW5hbCBjbGFzcyBUaGVtZVN0b3JlZEJ5dGVzVGVzdHM6IFhDVGVzdENhc2UgewogICAgZnVuYyB0ZXN0V3JpdGVCeXRlcygpIHRocm93cyB7CiAgICAgICAgZGVjbGFyZUVuY29kYWJsZShMb2NhbEZpbGVNZWRpYVJlc291cmNlLnNlbGYsIGY6IHsgTG9jYWxGaWxlTWVkaWFSZXNvdXJjZShkZWNvZGVyOiAkMCkgfSkKICAgICAgICBkZWNsYXJlRW5jb2RhYmxlKFRlbGVncmFtTWVkaWFJbWFnZVJlcHJlc2VudGF0aW9uLnNlbGYsIGY6IHsgVGVsZWdyYW1NZWRpYUltYWdlUmVwcmVzZW50YXRpb24oZGVjb2RlcjogJDApIH0pCiAgICAgICAgdmFyIGxpbmVzOiBbU3RyaW5nXSA9IFtdCiAgICAgICAgZnVuYyBhZGQ8VDogQ29kYWJsZT4oXyBuYW1lOiBTdHJpbmcsIF8gdmFsdWU6IFQpIHsKICAgICAgICAgICAgbGV0IGRhdGEgPSBQcmVmZXJlbmNlc0VudHJ5KHZhbHVlKSEuZGF0YQogICAgICAgICAgICB2YXIgaDogVUludDY0ID0gMHhjYmYyOWNlNDg0MjIyMzI1CiAgICAgICAgICAgIGZvciBiIGluIGRhdGEgeyBoID0gKGggXiBVSW50NjQoYikpICYqIDB4MTAwMDAwMDAxYjMgfQogICAgICAgICAgICBsZXQgYWdhaW4gPSBQcmVmZXJlbmNlc0VudHJ5KHZhbHVlKSEuZ2V0KFQuc2VsZikubWFwIHsgIlwoUHJlZmVyZW5jZXNFbnRyeSgkMCkhLmRhdGEgPT0gZGF0YSkiIH0gPz8gInVucmVhZGFibGUiCiAgICAgICAgICAgIGxpbmVzLmFwcGVuZCgiUkVDIFwobmFtZSkgXChkYXRhLmNvdW50KSBcKFN0cmluZyhoLCByYWRpeDogMTYpKSBcKGFnYWluKSIpCiAgICAgICAgfQogICAgICAgIGZ1bmMgZmlsZShfIGlkOiBJbnQ2NCkgLT4gVGVsZWdyYW1NZWRpYUZpbGUgewogICAgICAgICAgICBUZWxlZ3JhbU1lZGlhRmlsZShmaWxlSWQ6IE1lZGlhSWQobmFtZXNwYWNlOiAwLCBpZDogaWQpLCBwYXJ0aWFsUmVmZXJlbmNlOiBuaWwsIHJlc291cmNlOiBMb2NhbEZpbGVNZWRpYVJlc291cmNlKGZpbGVJZDogaWQpLCBwcmV2aWV3UmVwcmVzZW50YXRpb25zOiBbXSwgdmlkZW9UaHVtYm5haWxzOiBbXSwgaW1tZWRpYXRlVGh1bWJuYWlsRGF0YTogbmlsLCBtaW1lVHlwZTogImltYWdlL3BuZyIsIHNpemU6IDUsIGF0dHJpYnV0ZXM6IFtdLCBhbHRlcm5hdGl2ZVJlcHJlc2VudGF0aW9uczogW10pCiAgICAgICAgfQogICAgICAgIGxldCBzZXR0aW5ncyA9IFtXYWxscGFwZXJTZXR0aW5ncygpLCBXYWxscGFwZXJTZXR0aW5ncyhibHVyOiB0cnVlLCBtb3Rpb246IHRydWUsIGNvbG9yczogWzEsIDB4ZmYwMGZmXSwgaW50ZW5zaXR5OiAzMCwgcm90YXRpb246IDQ1KSwgV2FsbHBhcGVyU2V0dGluZ3MoY29sb3JzOiBbNywgOCwgOV0pXQogICAgICAgIGxldCByZXAgPSBUZWxlZ3JhbU1lZGlhSW1hZ2VSZXByZXNlbnRhdGlvbihkaW1lbnNpb25zOiBQaXhlbERpbWVuc2lvbnMod2lkdGg6IDEwLCBoZWlnaHQ6IDIwKSwgcmVzb3VyY2U6IExvY2FsRmlsZU1lZGlhUmVzb3VyY2UoZmlsZUlkOiAzKSwgcHJvZ3Jlc3NpdmVTaXplczogW10sIGltbWVkaWF0ZVRodW1ibmFpbERhdGE6IG5pbCwgaGFzVmlkZW86IGZhbHNlLCBpc1BlcnNvbmFsOiBmYWxzZSkKICAgICAgICB2YXIgd2FsbHM6IFsoU3RyaW5nLCBXYWxscGFwZXIpXSA9IFsoIm5vbmUiLCAubm9uZSksICgiYnVpbHRpbiIsIC5idWlsdGluKSwgKCJjb2xvciIsIC5jb2xvcigweDEyMzQ1NikpLCAoImdyYWRpZW50IiwgLmdyYWRpZW50KDUsIFsxLCAyLCAzXSwgOTApKSwgKCJncmFkaWVudE5pbCIsIC5ncmFkaWVudChuaWwsIFsxLCAyXSwgbmlsKSksICgiY3VzdG9tIiwgLmN1c3RvbShyZXAsIGJsdXJyZWQ6IGZhbHNlKSksICgiY3VzdG9tQmx1ciIsIC5jdXN0b20ocmVwLCBibHVycmVkOiB0cnVlKSldCiAgICAgICAgZm9yIChpLCBzKSBpbiBzZXR0aW5ncy5lbnVtZXJhdGVkKCkgewogICAgICAgICAgICB3YWxscy5hcHBlbmQoKCJpbWFnZVwoaSkiLCAuaW1hZ2UoW3JlcF0sIHNldHRpbmdzOiBzKSkpCiAgICAgICAgICAgIHdhbGxzLmFwcGVuZCgoImZpbGVcKGkpIiwgLmZpbGUoc2x1ZzogInNcKGkpIiwgZmlsZTogZmlsZShJbnQ2NChpKSksIHNldHRpbmdzOiBzLCBpc1BhdHRlcm46IGkgPT0gMSwgZ2lmdDogbmlsKSkpCiAgICAgICAgfQogICAgICAgIGZvciAobiwgdykgaW4gd2FsbHMgewogICAgICAgICAgICBhZGQoIndhbGwuXChuKSIsIHcpCiAgICAgICAgICAgIGxpbmVzLmFwcGVuZCgiUkVDIGZsYWdzLlwobikgXCh3LmlzQmx1cnJlZCkgXCh3LnNldHRpbmdzKSBcKFRoZW1lV2FsbHBhcGVyKHdhbGxwYXBlcjogdywgYXNzb2NpYXRlZDogbmlsKS5wYWxldHRlV2FsbHBhcGVyLnRvU3RyaW5nKSIpCiAgICAgICAgICAgIGZvciBiIGluIFt0cnVlLCBmYWxzZV0geyBhZGQoImJsdXIuXChuKS5cKGIpIiwgdy53aXRoVXBkYXRlZEJsdXJycmVkKGIpKSB9CiAgICAgICAgICAgIGZvciAoaSwgcykgaW4gc2V0dGluZ3MuZW51bWVyYXRlZCgpIHsgYWRkKCJzZXQuXChuKS5cKGkpIiwgdy53aXRoVXBkYXRlZFNldHRpbmdzKHMpKSB9CiAgICAgICAgfQogICAgICAgIGxldCBjbG91ZHM6IFtUZWxlZ3JhbVdhbGxwYXBlcj9dID0gW25pbCwgLmNvbG9yKDEpLCAuYnVpbHRpbihXYWxscGFwZXJTZXR0aW5ncygpKV0KICAgICAgICBmb3IgKGksIGEpIGluIGNsb3Vkcy5lbnVtZXJhdGVkKCkgeyBmb3IgKGosIGIpIGluIGNsb3Vkcy5lbnVtZXJhdGVkKCkgeyBmb3IgeCBpbiBbV2FsbHBhcGVyLm5vbmUsIC5jb2xvcigxKV0geyBmb3IgeSBpbiBbV2FsbHBhcGVyLm5vbmUsIC5jb2xvcigxKV0gewogICAgICAgICAgICBsaW5lcy5hcHBlbmQoIlJFQyBzYW1lLlwoaSkuXChqKS5cKHggPT0gLm5vbmUpLlwoeSA9PSAubm9uZSkgXChBc3NvY2lhdGVkV2FsbHBhcGVyKGNsb3VkOiBhLCB3YWxscGFwZXI6IHgpID09IEFzc29jaWF0ZWRXYWxscGFwZXIoY2xvdWQ6IGIsIHdhbGxwYXBlcjogeSkpIikKICAgICAgICB9IH0gfSB9CiAgICAgICAgYWRkKCJuaWdodC5kZWZhdWx0IiwgQXV0b05pZ2h0VGhlbWVQcmVmZXJlbmNlcy5kZWZhdWx0U2V0dGluZ3MpCiAgICAgICAgZm9yIChuLCBzKSBpbiBbKCJuaWwiLCBuaWwpLCAoInN1biIsIC5zdW5yaXNlKGxhdGl0dWRlOiAxLjUsIGxvbmdpdHVkZTogLTIsIGxvY2FsaXplZEdlbzogbmlsKSksICgic3VuR2VvIiwgLnN1bnJpc2UobGF0aXR1ZGU6IDEuNSwgbG9uZ2l0dWRlOiAtMiwgbG9jYWxpemVkR2VvOiAiQ2l0eSIpKSwgKCJ0aW1lIiwgLnRpbWVTZW5zaXRpdmUoZnJvbTogMjEsIHRvOiA4KSldIGFzIFsoU3RyaW5nLCBBdXRvTmlnaHRTY2hlZHVsZT8pXSB7CiAgICAgICAgICAgIGZvciBzeXN0ZW0gaW4gW3RydWUsIGZhbHNlXSB7IGFkZCgibmlnaHQuXChuKS5cKHN5c3RlbSkiLCBBdXRvTmlnaHRUaGVtZVByZWZlcmVuY2VzKHNjaGVkdWxlOiBzLCB0aGVtZTogRGVmYXVsdFRoZW1lKGxvY2FsOiAuZGFyaywgY2xvdWQ6IG5pbCksIHN5c3RlbUJhc2VkOiBzeXN0ZW0pKSB9CiAgICAgICAgfQogICAgICAgIGZ1bmMgY2xvdWRUaGVtZShfIGlkOiBJbnQ2NCwgXyBiYXNlOiBUZWxlZ3JhbUJhc2VUaGVtZT8pIC0+IFRlbGVncmFtVGhlbWUgewogICAgICAgICAgICBUZWxlZ3JhbVRoZW1lKGlkOiBpZCwgYWNjZXNzSGFzaDogMSwgc2x1ZzogImNcKGlkKSIsIGVtb3RpY29uOiBuaWwsIHRpdGxlOiAiQ1woaWQpIiwgZmlsZTogbmlsLCBzZXR0aW5nczogYmFzZS5tYXAgeyBbVGVsZWdyYW1UaGVtZVNldHRpbmdzKGJhc2VUaGVtZTogJDAsIGFjY2VudENvbG9yOiAweDMzOTlmZiwgb3V0Z29pbmdBY2NlbnRDb2xvcjogbmlsLCBtZXNzYWdlQ29sb3JzOiBbXSwgYW5pbWF0ZU1lc3NhZ2VDb2xvcnM6IGZhbHNlLCB3YWxscGFwZXI6IG5pbCldIH0sIGlzQ3JlYXRvcjogZmFsc2UsIGlzRGVmYXVsdDogZmFsc2UsIGluc3RhbGxDb3VudDogbmlsKQogICAgICAgIH0KICAgICAgICBsZXQgZGF5ID0gY2xvdWRUaGVtZSgxLCAuY2xhc3NpYyksIG5pZ2h0ID0gY2xvdWRUaGVtZSgyLCAubmlnaHQpLCBwbGFpbiA9IGNsb3VkVGhlbWUoMywgbmlsKQogICAgICAgIGxldCBwYWxldHRlcyA9IFtkYXlDbGFzc2ljUGFsZXR0ZSwgd2hpdGVQYWxldHRlLCBuaWdodEFjY2VudFBhbGV0dGUsIGRhcmtQYWxldHRlLCBtb25vY2hyb21lUGFsZXR0ZSwgbW9ub2Nocm9tZURhcmtQYWxldHRlXQogICAgICAgIGxldCB3YWxsID0gQXNzb2NpYXRlZFdhbGxwYXBlcihjbG91ZDogLmNvbG9yKDkpLCB3YWxscGFwZXI6IC5jb2xvcig5KSkKICAgICAgICB0eXBlYWxpYXMgUyA9IFRoZW1lUGFsZXR0ZVNldHRpbmdzCiAgICAgICAgdmFyIHN0ZXBzOiBbKFMpIC0+IFNdID0gWwogICAgICAgICAgICB7ICQwLnNhdmVEZWZhdWx0V2FsbHBhcGVyKCkgfSwgeyAkMC5pbnN0YWxsRGVmYXVsdFdhbGxwYXBlcigpIH0sIHsgJDAuaW5zdGFsbERlZmF1bHRBY2NlbnQoKSB9LCB7ICQwLndpdGhTYXZlZEFzc29jaWF0ZWRUaGVtZSgpIH0sCiAgICAgICAgICAgIHsgJDAud2l0aFVwZGF0ZWRUb0RlZmF1bHQoZGFyazogdHJ1ZSkgfSwgeyAkMC53aXRoVXBkYXRlZFRvRGVmYXVsdChkYXJrOiBmYWxzZSkgfSwgeyAkMC53aXRoVXBkYXRlZFRvRGVmYXVsdChkYXJrOiB0cnVlLCBvbmx5TG9jYWw6IHRydWUpIH0sCiAgICAgICAgICAgIHsgJDAucmVzdG9yaW5nTG9jYWxQYWxldHRlKCkgfSwgeyAkMC5yZXNldHRpbmdUb0RlZmF1bHRzKCkgfSwgeyAkMC53aXRoVXBkYXRlZEJ1YmJsZWQoISQwLmJ1YmJsZWQpIH0sIHsgJDAud2l0aFVwZGF0ZWRGb250U2l6ZSgkMC5mb250U2l6ZSArIDEpIH0sCiAgICAgICAgICAgIHsgJDAudXBkYXRlV2FsbHBhcGVyIHsgXyBpbiBUaGVtZVdhbGxwYXBlcih3YWxscGFwZXI6IC5jb2xvcig1KSwgYXNzb2NpYXRlZDogbmlsKSB9IH0sIHsgJDAudXBkYXRlV2FsbHBhcGVyIHsgXyBpbiBUaGVtZVdhbGxwYXBlcih3YWxscGFwZXI6IC5idWlsdGluLCBhc3NvY2lhdGVkOiB3YWxsKSB9IH0sCiAgICAgICAgICAgIHsgJDAuc2VsZWN0aW5nQ2xvdWRUaGVtZShkYXksIHBhbGV0dGU6IGRheUNsYXNzaWNQYWxldHRlLCB3YWxscGFwZXI6IHdhbGwpIH0sIHsgJDAuc2VsZWN0aW5nQ2xvdWRUaGVtZShuaWdodCwgcGFsZXR0ZTogbmlnaHRBY2NlbnRQYWxldHRlLCB3YWxscGFwZXI6IHdhbGwpIH0sCiAgICAgICAgICAgIHsgJDAuc2VsZWN0aW5nQ2xvdWRUaGVtZShwbGFpbiwgcGFsZXR0ZTogd2hpdGVQYWxldHRlLCB3YWxscGFwZXI6IHdhbGwpIH0sIHsgJDAud2l0aFVwZGF0ZWRDbG91ZFRoZW1lKG5pbCkgfSwgeyAkMC53aXRoVXBkYXRlZENsb3VkVGhlbWUoZGF5KSB9LAogICAgICAgICAgICB7ICQwLndpdGhVcGRhdGVkQWNjZW50Q29sb3IoUGFsZXR0ZUFjY2VudENvbG9yKFBsYXRmb3JtQ29sb3IoMHhmZjU1MDApKSkgfSwgeyAkMC53aXRoVXBkYXRlZEFjY2VudENvbG9yKFBhbGV0dGVBY2NlbnRDb2xvcihQbGF0Zm9ybUNvbG9yKDB4MDBhYTU1KSwgW1BsYXRmb3JtQ29sb3IoMHgxMTIyMzMpLCBQbGF0Zm9ybUNvbG9yKDB4NDQ1NTY2KV0pKSB9LAogICAgICAgICAgICB7ICQwLnNhdmVEZWZhdWx0QWNjZW50KGNvbG9yOiBQYWxldHRlQWNjZW50Q29sb3IoUGxhdGZvcm1Db2xvcigweDEyMzQ1NikpKSB9LCB7ICQwLmFwcGx5aW5nU2tpbigiYSIsIGRhcms6IHRydWUpIH0sIHsgJDAuYXBwbHlpbmdTa2luKG5pbCkgfSwKICAgICAgICBdCiAgICAgICAgZm9yIHAgaW4gcGFsZXR0ZXMgeyBzdGVwcy5hcHBlbmQgeyAkMC5zZWxlY3RpbmdMb2NhbFBhbGV0dGUocCkgfSB9CiAgICAgICAgdmFyIHNlZWQ6IFVJbnQ2NCA9IDQyCiAgICAgICAgZnVuYyBuZXh0KCkgLT4gSW50IHsgc2VlZCA9IHNlZWQgJiogNjM2NDEzNjIyMzg0Njc5MzAwNSAmKyAxNDQyNjk1MDQwODg4OTYzNDA3OyByZXR1cm4gSW50KChzZWVkID4+IDMzKSAlIFVJbnQ2NChzdGVwcy5jb3VudCkpIH0KICAgICAgICBhZGQoInRoZW1lLmRlZmF1bHQiLCBTLmRlZmF1bHRUaGVtZSkKICAgICAgICBmb3IgcnVuIGluIDAuLjw2MCB7CiAgICAgICAgICAgIHZhciB2YWx1ZSA9IFMuZGVmYXVsdFRoZW1lCiAgICAgICAgICAgIGZvciBzdGVwIGluIDAuLjwxMiB7CiAgICAgICAgICAgICAgICB2YWx1ZSA9IHN0ZXBzW25leHQoKV0odmFsdWUpCiAgICAgICAgICAgICAgICBpZiBzdGVwICUgMyA9PSAyIHsgYWRkKCJ0aGVtZS5cKHJ1bikuXChzdGVwKSIsIHZhbHVlKSB9CiAgICAgICAgICAgIH0KICAgICAgICB9CiAgICAgICAgdHJ5IGxpbmVzLmpvaW5lZChzZXBhcmF0b3I6ICJcbiIpLndyaXRlKHRvRmlsZTogUHJvY2Vzc0luZm8ucHJvY2Vzc0luZm8uZW52aXJvbm1lbnRbIlRIRU1FX0JZVEVTIl0gPz8gInRoZW1lLWJ5dGVzLnR4dCIsIGF0b21pY2FsbHk6IHRydWUsIGVuY29kaW5nOiAudXRmOCkKICAgICAgICBwcmludCgiUkVDT1JEUyIsIGxpbmVzLmNvdW50KQogICAgfQp9Cg== | base64 -d > $T/ThemeStoredBytesTests.swift
+          for k in new old; do
+            if [ $k = old ]; then git fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY.git ae9c2d9a5f180c389cdeaa1b61df9d5e25eb59b4 && rm -rf $P/Sources $T/ThemeSettingsCodingTests.swift && git checkout -q FETCH_HEAD -- $P/Sources; fi
+            THEME_BYTES="$PWD/$k.txt" swift test --package-path $P --scratch-path .build/p $F --filter ThemeStoredBytesTests/ > one.log 2>&1; r=$?
+            echo "FACT BYTES $k exit=$r lines=$(wc -l < $k.txt) notstable=$(grep -c '^REC [a-z]*\..* false$' $k.txt) unreadable=$(grep -c ' unreadable$' $k.txt) replaceFirst=$(grep -rc replaceFirst $P/Sources | tr '\n' ' ')"
+            [ $r = 0 ] || { grep -aE "error:|Fatal|crashed" one.log | cut -c1-400 | head -20 | sed 's/^/FACT    /'; bad=1; }
+          done
+          grep ' unreadable$' new.txt | head -12 | sed 's/^/FACT    /'
+          cmp new.txt old.txt && echo "FACT BYTES same" || { diff old.txt new.txt | head -40 | sed 's/^/FACT    /'; bad=1; }
+          exit ${bad:-0}
