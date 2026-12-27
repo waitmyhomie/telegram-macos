@@ -24,4 +24,11 @@ final class NewPollMediaTests: XCTestCase {
         XCTAssertEqual(ChecklistScreen.items(tasks, used: [3, 5], appends: true).map(\.id), [6, 7, 8])
         XCTAssertEqual(ChecklistScreen.items([["text": "Pack"]], used: [.max], appends: true).map(\.id), [1])
     }
+
+    func testAnEditedChecklistKeepsTheMarksOfTheTasksItStillHas() {
+        let done = [3, 5].map { TelegramMediaTodo.Completion(id: $0, date: 100, completedBy: PeerId(1)) }
+        let items = ChecklistScreen.items([["text": "Pack now", "taskId": 3], ["text": "Tickets"]], used: [3, 5], appends: false)
+        XCTAssertEqual(ChecklistScreen.checklist("Trip", items, [:], completions: done).completions, [done[0]])
+        XCTAssertEqual(ChecklistScreen.checklist("Trip", items, [:]).completions, [])
+    }
 }
