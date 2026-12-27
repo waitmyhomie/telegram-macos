@@ -1,0 +1,48 @@
+name: Look at the app
+on:
+  push:
+    branches: [analytics-look]
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { side: before, os: ubuntu-24.04, name: linux-app, run: 52080434335 }
+          - { side: after, os: ubuntu-24.04, name: linux-app, run: 52080441585 }
+          - { side: before, os: windows-2022, name: app, run: 52080434347 }
+          - { side: after, os: windows-2022, name: app, run: 52080441583 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - if: runner.os == 'Linux'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with: { swift-version: swift-6.4.4-release, swift-build: 6.4.4-RELEASE }
+      - if: runner.os == 'Linux'
+        run: |
+          (sudo apt-get update -q && sudo apt-get install -y -q xvfb mesa-vulkan-drivers libwebkit2gtk-4.1-0 libasound2t64 libpulse0 libpipewire-0.3-0 libgbm1 libxkbcommon-x11-0 libxcb-randr0 libxcb-xfixes0 libx11-xcb1 libxtst6 libxcomposite1 libxdamage1 libfontconfig1) > apt.log 2>&1 || tail -5 apt.log
+      - name: Wait for the build
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          for i in $(seq 90); do s=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/${{ matrix.run }} -q .status); [ "$s" = completed ] && break; sleep 30; done
+          mkdir -p app && gh run download ${{ matrix.run }} -R "$GITHUB_REPOSITORY" -n ${{ matrix.name }} -D app
+      - run: |
+          set +e +o pipefail
+          if [ "$RUNNER_OS" = Windows ]; then PYTHONUTF8=1 python look.py "$PWD/app/Telegram.exe"
+          else
+            tar -xzf app/iv.tar.gz -C app
+            export LD_LIBRARY_PATH="$PWD/app:$PWD/app/lib:$(dirname "$(dirname "$(realpath "$(command -v swift)")")")/lib/swift/linux" VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" XDG_RUNTIME_DIR="$PWD/rt"; mkdir -m 700 rt; unset WAYLAND_DISPLAY
+            ldd app/Telegram | grep "not found" | sort -u | sed 's/^/FACT missing /'
+            env -u LD_LIBRARY_PATH xvfb-run -a -s "-screen 0 1200x900x24 -extension GLX" env LD_LIBRARY_PATH="$LD_LIBRARY_PATH" python3 look.py "$PWD/app/Telegram"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'shots-${{ matrix.os }}-${{ matrix.side }}', path: out }
