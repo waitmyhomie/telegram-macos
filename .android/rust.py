@@ -1,0 +1,9 @@
+from pathlib import Path
+import re
+def edit(p,f): s=Path(p).read_text(); n=f(s); assert n!=s,p; Path(p).write_text(n)
+for p in ('packages/BoundedInflate/Sources/ZipArchive/ZipFile.swift','packages/ChatExportUI/Sources/ExportArchive/ExportFiles.swift','packages/FoundationUtils/Sources/FoundationUtils/SunTimes.swift'):
+    edit(p,lambda s:'import Android\n'+re.sub(r'\bFoundation\.(read|close|write|sin|cos|atan2)\(',r'Android.\1(',s))
+h='packages/Loom/Devkit/android/host/'
+edit(h+'Cargo.toml',lambda s:s.replace('[dependencies]\n','[dependencies]\ntelegram-rust = { path = "'+str(Path('rust/app').resolve())+'" }\n',1))
+edit(h+'src/lib.rs',lambda s:s+'\npub use telegram_rust;\n')
+edit('packages/TelegramHost/Android/build.sh',lambda s:s.replace('build --release --locked -p loomhost','build --release -p loomhost'))

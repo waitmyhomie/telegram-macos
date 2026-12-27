@@ -1,0 +1,260 @@
+diff --git a/packages/ChatCore/Sources/ChatCore/ChatHistoryViewPatch.swift b/packages/ChatCore/Sources/ChatCore/ChatHistoryViewPatch.swift
+index d9e73afb..825883b7 100644
+--- a/packages/ChatCore/Sources/ChatCore/ChatHistoryViewPatch.swift
++++ b/packages/ChatCore/Sources/ChatCore/ChatHistoryViewPatch.swift
+@@ -19,15 +19,16 @@ public struct ChatHistoryViewPatch {
+         }
+     }
+ 
++    private static func isSameWindow(_ old: MessageHistoryView, _ new: MessageHistoryView, _ ranksEntryId: ItemCacheEntryId) -> Bool {
++        old.earlierId == new.earlierId && old.laterId == new.laterId && old.holeEarlier == new.holeEarlier && old.holeLater == new.holeLater &&
++            old.isLoading == new.isLoading && old.isAnchorOnlyWhileLoading == new.isAnchorOnlyWhileLoading &&
++            old.peerStoryStats == new.peerStoryStats && old.tag == new.tag && rankData(old, ranksEntryId) == rankData(new, ranksEntryId)
++    }
++
+     public static func candidates(from old: MessageHistoryView, to new: MessageHistoryView, ranksEntryId: ItemCacheEntryId, patchesReads: Bool) -> (indices: [Int], reads: [MessageId: Bool])? {
+         guard old !== new,
+               old.entries.count == new.entries.count,
+-              old.earlierId == new.earlierId, old.laterId == new.laterId,
+-              old.holeEarlier == new.holeEarlier, old.holeLater == new.holeLater,
+-              old.isLoading == new.isLoading, old.isAnchorOnlyWhileLoading == new.isAnchorOnlyWhileLoading,
+-              old.peerStoryStats == new.peerStoryStats,
+-              old.tag == new.tag,
+-              rankData(old, ranksEntryId) == rankData(new, ranksEntryId) else {
++              isSameWindow(old, new, ranksEntryId) else {
+             return nil
+         }
+         var result: [Int] = []
+@@ -75,12 +76,7 @@ public struct ChatHistoryViewPatch {
+     public static func appended(from old: MessageHistoryView, to new: MessageHistoryView, ranksEntryId: ItemCacheEntryId) -> Int? {
+         let appended = new.entries.count - old.entries.count
+         guard old !== new, appended > 0, appended <= candidateLimit, old.entries.count > neighborhood,
+-              old.earlierId == new.earlierId, old.laterId == new.laterId,
+-              old.holeEarlier == new.holeEarlier, old.holeLater == new.holeLater,
+-              old.isLoading == new.isLoading, old.isAnchorOnlyWhileLoading == new.isAnchorOnlyWhileLoading,
+-              old.peerStoryStats == new.peerStoryStats,
+-              old.tag == new.tag,
+-              rankData(old, ranksEntryId) == rankData(new, ranksEntryId) else {
++              isSameWindow(old, new, ranksEntryId) else {
+             return nil
+         }
+         for index in old.entries.indices {
+diff --git a/packages/ChatCore/Sources/ChatCore/ChatInterfaceInteraction.swift b/packages/ChatCore/Sources/ChatCore/ChatInterfaceInteraction.swift
+index 3ca36683..b1b5d880 100644
+--- a/packages/ChatCore/Sources/ChatCore/ChatInterfaceInteraction.swift
++++ b/packages/ChatCore/Sources/ChatCore/ChatInterfaceInteraction.swift
+@@ -171,7 +171,7 @@ public final class ChatInteraction {
+     }
+ 
+     private func open(_ url: String, confirm: Bool = false) {
+-        inAppLink.execute(inApp(for: url as NSString, context: context, openInfo: openInfo, hashtag: modalSearch, command: sendPlainText, applyProxy: applyProxy, confirm: confirm), nil)
++        inAppLink.execute(inApp(for: url as NSString, context: context, openInfo: openInfo, hashtag: { _ in }, command: sendPlainText, applyProxy: applyProxy, confirm: confirm), nil)
+     }
+ 
+     private func cancelMessageWaits() {
+@@ -543,7 +543,14 @@ public final class ChatInteraction {
+         }
+     }
+     
+-    public var setupReplyMessage: (Message?, EngineMessageReplySubject?) -> Void = { _, _ in}
++    public var setupReplyMessage: (Message?, EngineMessageReplySubject?) -> Void = { _, _ in } {
++        didSet {
++            setupReplyMessage = { [weak self, setupReplyMessage] message, subject in
++                setupReplyMessage(message, subject)
++                if subject != nil, self?.presentation.interfaceState.replyMessageId == subject { self?.openKeyboard() }
++            }
++        }
++    }
+     public var deleteMessages: ([MessageId], (() -> ModalMorphRegion?)?) -> Void = {_, _ in }
+     public var forwardMessages: ([Message]) -> Void = {_ in}
+     public var presentForwardingPicker: (([Message], AnalyticsContext, AnalyticsFlows.ChatForwardPicker.EntryPoint?, AnalyticsForwardPickerJourney?) -> Void)?
+@@ -650,7 +657,17 @@ public final class ChatInteraction {
+             sendMedias(medias, caption, collage, additionalText, silent, schedule, spoiler, effect, leadingText)
+         }
+     }
+-    public var focusInputField:()->Void = {}
++    private var editRequest: MessageId?
++    private func openKeyboard() { (context.window.focusTarget as? LoomView)?.opensKeyboard? = true }
++    public var focusInputField: () -> Void = {} {
++        didSet {
++            focusInputField = { [weak self, focusInputField] in
++                focusInputField()
++                if let id = self?.editRequest, self?.presentation.interfaceState.editState?.message.id == id { self?.openKeyboard() }
++                self?.editRequest = nil
++            }
++        }
++    }
+     public var openInfo:(PeerId, Bool, MessageId?, ChatInitialAction?) -> Void = {_,_,_,_  in}
+     public var openInfoWithAnalytics: ((PeerId, Bool, MessageId?, ChatInitialAction?, AnalyticsContext) -> Void)?
+     public func openInfoObserved(_ peerId: PeerId, _ toChat: Bool, _ postId: MessageId?, _ action: ChatInitialAction?, analyticsContext: AnalyticsContext) {
+@@ -674,14 +691,15 @@ public final class ChatInteraction {
+         }
+         openInfoObserved(peerId, toChat, postId, action, analyticsContext: origin)
+     }
+-    public var beginEditingMessage:(Message?) -> Void = {_ in}
++    public var beginEditingMessage: (Message?) -> Void = { _ in } {
++        didSet { beginEditingMessage = { [weak self, beginEditingMessage] in self?.editRequest = $0?.id; beginEditingMessage($0) } }
++    }
+     public var requestMessageActionCallback:(MessageId, Bool, (requiresPassword: Bool, data: MemoryBuffer)?) -> Void = {_,_,_  in}
+     public var inlineAudioPlayer:(APController) -> Void = {_ in}
+     public var movePeerToInput:(Peer) -> Void = {_ in}
+     public var sendInlineResult:(ChatContextResultCollection,ChatContextResult) -> Void = {_,_  in}
+     public var scrollToLatest:(Bool)->Void = {_ in}
+     public var shareSelfContact:(MessageId?)->Void = {_ in}
+-    public var modalSearch:(String)->Void = {_ in }
+     public var sendCommand:(ChatInputCommand)->Void = {_ in }
+     public var switchInlinePeer:(PeerId, ChatInitialAction)->Void = {_,_  in}
+     public var presentPreviewSender:([URL], Bool, Updated_ChatTextInputState?, AnalyticsContext)->Void = {_,_,_,_ in}
+@@ -831,7 +849,6 @@ public final class ChatInteraction {
+     public var boostToUnrestrict:(BoostChannelSource)->Void = { _ in }
+     public var messageProgress: (MessageId) -> LoomSpinnerBinding? = { _ in nil }
+     
+-    public var executeReplymarkup:(MessageId)->Void = { _ in }
+     public var toggleUnderMouseMessage:()->Void = { }
+     
+     public var showStory: (MessageId, StoryId, AnalyticsContext?) -> Void = { _, _, _ in }
+@@ -1582,9 +1599,7 @@ public final class ChatInteraction {
+             
+         }
+ 
+-        return ReplyMarkupInteractions(proccess: { [weak self] _,_ in
+-            self?.executeReplymarkup(keyboardMessage.id)
+-        })
++        return ReplyMarkupInteractions(proccess: { _, _ in })
+     }
+     
+     private var savedInterfaceState: ChatInterfaceState {
+diff --git a/packages/ChatCore/Sources/ChatCore/ChatLoomHistoryModel.swift b/packages/ChatCore/Sources/ChatCore/ChatLoomHistoryModel.swift
+index 1edc7490..bdb115ce 100644
+--- a/packages/ChatCore/Sources/ChatCore/ChatLoomHistoryModel.swift
++++ b/packages/ChatCore/Sources/ChatCore/ChatLoomHistoryModel.swift
+@@ -157,7 +157,6 @@ public final class ChatLoomHistoryModel: HostedRowOwner, InteractionContentViewP
+     private static let viewportOwners = NSMapTable<AnyObject, ChatLoomHistoryModel>.weakToWeakObjects()
+     private var mountedViewport: LoomView?
+     private let initialViewportFrame: NSRect
+-    public var onFrameSize: ((NSSize) -> Void)?
+     public var onWindowChange: ((PlatformWindow?) -> Void)?
+     private var liveResizing = false
+     private var liveResizeWidth: CGFloat = 0
+@@ -221,11 +220,7 @@ public final class ChatLoomHistoryModel: HostedRowOwner, InteractionContentViewP
+                 }
+             }
+         }
+-        view.onFrameSizeChange = { [weak self] previous, current in
+-            guard let self else { return }
+-            self.frameDidChange(from: previous)
+-            self.onFrameSize?(current)
+-        }
++        view.onFrameSizeChange = { [weak self] previous, _ in self?.frameDidChange(from: previous) }
+         view.hostedAccessibilityList = LoomHostedAccessibilityList(
+             isEnabled: { Platform.accessibilityTreeEnabled },
+             rows: { [weak self] in self?.accessibilityRowElements() ?? [] },
+diff --git a/packages/InputTextView/Sources/InputTextView/LoomRichInputControl.swift b/packages/InputTextView/Sources/InputTextView/LoomRichInputControl.swift
+index 91a9f5a2..b923ff06 100644
+--- a/packages/InputTextView/Sources/InputTextView/LoomRichInputControl.swift
++++ b/packages/InputTextView/Sources/InputTextView/LoomRichInputControl.swift
+@@ -90,7 +90,7 @@ public final class LoomRichInputControl: LoomSecretInput, LoomHostProvider, Loom
+     private let textView: InputEditingSession
+     private lazy var loomSurface: LoomView = {
+         let images = LoomClosureImageSource(prefix: "rich-input-emoji:") { [weak self] _ in self?.surfaceEmoji?.image }
+-        guard let surface = textView.makeLoomSurface(images: images, masksToBounds: false) else {
++        guard let surface = textView.makeLoomSurface(masksToBounds: false, images: images) else {
+             preconditionFailure("Rich input Loom surface is missing")
+         }
+         surface.onFrameSizeChange = { [weak self] _, _ in self?.layoutSubviews() }
+diff --git a/packages/InputTextView/Sources/InputTextView/UIInputView.swift b/packages/InputTextView/Sources/InputTextView/UIInputView.swift
+index fb3c6569..9b8790b8 100644
+--- a/packages/InputTextView/Sources/InputTextView/UIInputView.swift
++++ b/packages/InputTextView/Sources/InputTextView/UIInputView.swift
+@@ -117,15 +117,7 @@ public final class InputEditingSession: ChatInputTextViewDelegate {
+     weak var richInputControl: LoomRichInputControl?
+     private static let loomSurfaceDocument = try? LoomScreenSource.bundled(id: "input.rich.surface", bundle: .module).bundledDocument()
+ 
+-    public func makeLoomSurface(nativeControl: (any LoomNativeControl)? = nil, document: Document? = nil) -> LoomView? {
+-        makeLoomSurface(nativeControl: nativeControl, document: document, frame: scrollView.frame, masksToBounds: true, images: nil)
+-    }
+-
+-    func makeLoomSurface(images: LoomImageSource, masksToBounds: Bool) -> LoomView? {
+-        makeLoomSurface(nativeControl: nil, document: nil, frame: scrollView.frame, masksToBounds: masksToBounds, images: images)
+-    }
+-
+-    private func makeLoomSurface(nativeControl: (any LoomNativeControl)?, document: Document?, frame: NSRect, masksToBounds: Bool, images: LoomImageSource?) -> LoomView? {
++    public func makeLoomSurface(nativeControl: (any LoomNativeControl)? = nil, document: Document? = nil, masksToBounds: Bool = true, images: LoomImageSource? = nil) -> LoomView? {
+         guard let document = document ?? Self.loomSurfaceDocument else { return nil }
+         let editor = scrollView
+         let control = nativeControl ?? LoomPlatformInput(editor)
+@@ -133,7 +125,7 @@ public final class InputEditingSession: ChatInputTextViewDelegate {
+         if images != nil { surfaceTheme.imageScale = System.backingScale }
+         let surface = LoomView(document: document, theme: surfaceTheme, initialState: [
+             "editorSize": [.double(Double(editor.frame.width)), .double(Double(editor.frame.height))],
+-        ], frame: frame, images: images, media: { _, _ in control }, trust: .app, rendersInitially: false)
++        ], frame: editor.frame, images: images, media: { _, _ in control }, trust: .app, rendersInitially: false)
+         surface.backgroundToken = "clear"
+         surface.acceptsFocus = false
+         surface.usesAppKitAccessibility = true
+@@ -141,6 +133,7 @@ public final class InputEditingSession: ChatInputTextViewDelegate {
+         surface.layer?.masksToBounds = masksToBounds
+         if #available(macOS 14.0, *) { surface.clipsToBounds = false }
+         surface.updateNow()
++        if nativeControl != nil { (responder as? LoomView)?.opensKeyboard = false }
+         return surface
+     }
+ 
+@@ -176,7 +169,6 @@ public final class InputEditingSession: ChatInputTextViewDelegate {
+     }
+     
+     public func inputViewProcessEnter(_ theEvent: PlatformInputEvent) -> Bool { interactions.processEnter(theEvent) }
+-    public func inputViewMaybeClosed() -> Bool { false }
+     public var acceptsPastedImages: Bool { interactions.processPaste != nil }
+     public func inputViewProcessPastepoard(_ pboard: PlatformPasteboard) -> Bool { interactions.processPaste?(pboard) ?? richInputControl?.pasteReaction(pboard) ?? false }
+     public func inputViewCopyAttributedString(_ attributedString: NSAttributedString) -> Bool { interactions.processAttriburedCopy(attributedString) }
+diff --git a/packages/InputTextView/Tests/InputTextViewModelTests/MessageFieldTests.swift b/packages/InputTextView/Tests/InputTextViewModelTests/MessageFieldTests.swift
+index 4e458529..63e3bec8 100644
+--- a/packages/InputTextView/Tests/InputTextViewModelTests/MessageFieldTests.swift
++++ b/packages/InputTextView/Tests/InputTextViewModelTests/MessageFieldTests.swift
+@@ -71,6 +71,12 @@ final class MessageFieldTests: XCTestCase {
+         window.send(FieldEvent(kind, in: window, at: session.windowPoint(fromEditor: CGPoint(x: last ? rect.maxX : rect.minX, y: rect.midY)), clicks: clicks))
+     }
+ 
++    func testOnlyTheFieldOfAChatWaitsForAPressToOpenTheKeyboard() throws {
++        let responder = try XCTUnwrap(session.responder as? LoomView), usual = responder.opensKeyboard
++        XCTAssertNotNil(session.makeLoomSurface(nativeControl: LoomPlatformInput(session.scrollView)))
++        XCTAssertEqual([usual, responder.opensKeyboard], [nil, false])
++    }
++
+     func testAnObserverHearsTheEditsOfItsOwnFieldOnly() {
+         var changes = 0
+         let observation = session.observeTextChanges { changes += 1 }
+diff --git a/packages/InputView/Sources/InputView/ChatInputTextView.swift b/packages/InputView/Sources/InputView/ChatInputTextView.swift
+index f26d97db..87cefba1 100644
+--- a/packages/InputView/Sources/InputView/ChatInputTextView.swift
++++ b/packages/InputView/Sources/InputView/ChatInputTextView.swift
+@@ -43,7 +43,6 @@ public protocol ChatInputTextViewDelegate: AnyObject {
+     func inputViewIsEnabled(_ event: PlatformInputEvent) -> Bool
+     func inputViewProcessFormat(_ event: PlatformInputEvent) -> Bool
+     func inputViewProcessEnter(_ theEvent: PlatformInputEvent) -> Bool
+-    func inputViewMaybeClosed() -> Bool
+     
+     var acceptsPastedImages: Bool { get }
+     func inputViewProcessPastepoard(_ pboard: PlatformPasteboard) -> Bool
+@@ -989,8 +988,6 @@ extension ChatInputTextView {
+             insertNewline()
+             quoteContinuation = quote.map { (location: self.textView.selectedRange().location, quote: $0) }
+             return true
+-        case "escape":
+-            return delegate.inputViewMaybeClosed()
+         case "ignore":
+             return true
+         default:
+diff --git a/packages/InputView/Tests/InputViewTests/InputReentrantEditTests.swift b/packages/InputView/Tests/InputViewTests/InputReentrantEditTests.swift
+index 8e542401..685e5cfd 100644
+--- a/packages/InputView/Tests/InputViewTests/InputReentrantEditTests.swift
++++ b/packages/InputView/Tests/InputViewTests/InputReentrantEditTests.swift
+@@ -26,7 +26,6 @@ class TestInputHost: ChatInputTextViewDelegate {
+     func inputViewIsEnabled(_ event: PlatformInputEvent) -> Bool { true }
+     func inputViewProcessFormat(_ event: PlatformInputEvent) -> Bool { false }
+     func inputViewProcessEnter(_ theEvent: PlatformInputEvent) -> Bool { false }
+-    func inputViewMaybeClosed() -> Bool { false }
+     let acceptsPastedImages = true
+     func inputViewProcessPastepoard(_ pboard: PlatformPasteboard) -> Bool { false }
+     func inputViewCopyAttributedString(_ attributedString: NSAttributedString) -> Bool { false }
