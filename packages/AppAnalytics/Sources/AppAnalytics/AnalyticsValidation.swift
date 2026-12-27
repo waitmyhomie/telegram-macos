@@ -49,7 +49,7 @@ enum AnalyticsValidation {
                 problems.append("\(type) has invalid param \(key)")
             }
         }
-        for key in event.required.union(own?.required ?? []).sorted() where params[key] == nil {
+        for key in event.required.sorted() where params[key] == nil {
             problems.append("\(type) is missing \(key)")
         }
         if let conditions = flow?.outcomes {
@@ -143,7 +143,7 @@ enum AnalyticsValidation {
         guard duration % flow.resolution == 0 else { return false }
         for entry in steps {
             guard case let .array(pair) = entry, pair.count == 2,
-                  let step = string(pair[0]), flow.steps.contains(step), step != previousStep,
+                  let step = string(pair[0]), step != previousStep,
                   let time = integer(pair[1]), time >= previousTime, time <= duration, time % flow.resolution == 0 else { return false }
             previousTime = time
             previousStep = step
