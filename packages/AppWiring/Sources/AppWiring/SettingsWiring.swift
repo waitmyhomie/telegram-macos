@@ -37,14 +37,6 @@ func installSettings() {
 extension LoomAppDataAccountHooks {
     mutating func connectSettingsPages(_ context: any AppAccountContext) {
         profile = .init(ProfileMedia.observe, ProfileMedia.perform, ProfileMedia.birthday)
-        nightThemes = { [weak context] data in context.map { LoomThemeThumbnails.catalog(data, context: $0) } ?? .complete() }
-        nightTheme = LoomThemeThumbnails.preferredTheme
-        nightModeChanged = SettingsUI.nightModeChanged
-        settingsCatalog = { [weak context] recent in context.map { SettingsAgentSearch.catalog(context: $0, recent: recent) } ?? .complete() }
-        openSetting = { [weak context] id, index, call in
-            guard let context else { return call.reply() }
-            SettingsAgentSearch.openResult(context: context, id: id, index: index, call: call)
-        }
         pickAutoremoveChats = { [weak context] timeout, apply in
             guard let context else { return }
             LoomScreens.present("share.modal", context: context, native: ["share": SettingsAutoremoveCallbackObject(context, currentValue: timeout, callback: apply)], window: context.window)

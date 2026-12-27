@@ -35,7 +35,7 @@ public final class AppearanceAssets: LoomBoundLibrary, LoomPageBackend {
     }
 
     public func attach(_ screen: LoomScreenController) {
-        guard id != "widget.appearance" else { return }
+        guard id != "widget.appearance" else { return NightPage(context).attach(screen) }
         screen.onPublish = { [weak self, weak screen] value in
             guard let self else { return }
             if let names = value.asList {

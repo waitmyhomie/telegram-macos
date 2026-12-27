@@ -140,7 +140,6 @@ private func settingsRootSource<Context: AccountContextProtocol>(peerView:PeerVi
 }
 
 public final class SettingsRootData<Context: AccountContextProtocol>: AccountPrivacyStore {
-    var catalog: [SettingsSearchableItem<Context>] = []
     let pollNotificationStatus = ValuePromise(true, ignoreRepeated: true)
     private let context: Context
     private let settings: Promise<(AccountPrivacySettings?, (ProxySettings, ConnectionStatus), Bool)> = Promise()

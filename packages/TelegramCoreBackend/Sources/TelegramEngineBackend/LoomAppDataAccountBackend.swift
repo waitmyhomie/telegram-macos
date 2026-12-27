@@ -112,12 +112,6 @@ public struct LoomAppDataAccountHooks {
         public init(_ observe: @escaping Profile, _ perform: @escaping (LoomCall, LoomProfileCommand) -> Void, _ birthday: @escaping (LoomCall, Int?) -> (Bool, TelegramBirthday?)) { (self.observe, self.perform, self.birthday) = (observe, perform, birthday) }
     }
     public var profile: ProfileAccess?
-    public typealias NightThemes = (Signal<(AutoNightThemePreferences, [TelegramTheme]), NoError>) -> Signal<(Value, (LoomCall) -> Void), NoError>
-    public var nightThemes: NightThemes = { _ in .complete() }, nightTheme: (LoomCall, String) -> DefaultTheme? = { _, _ in nil }
-    public var nightModeChanged: (Bool) -> Void = { _ in }
-    public typealias SettingsCatalog = (Bool) -> Signal<(Value, (LoomCall) -> Void), NoError>
-    public var settingsCatalog: SettingsCatalog = { _ in .complete() }
-    public var openSetting: (Int64, Int?, LoomCall) -> Void = { Self.unset("openSetting", $2) }
     public typealias HiddenPhrase = (LoomCall, String, String, Bool?, @escaping (String) -> Void) -> Void
     public var hiddenPhrase: HiddenPhrase = { _, _, _, _, reply in reply("unavailable") }, deleteHiddenSpace: (LoomCall) -> Void = { Self.unset("deleteHiddenSpace", $0) }
     package var accountManager: AccountManager<TelegramAccountManagerTypes>?
@@ -146,7 +140,6 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
     public let hub = LoomAppDataHub()
     public let engine: TelegramEngine, hooks: LoomAppDataAccountHooks
     private lazy var archiveSettings = LoomArchivePreferences(engine: engine)
-    private lazy var night = hooks.accountManager.map { LoomAppDataNight($0, modeChanged: hooks.nightModeChanged) }
     private let archivedRefresh = ValuePromise<Int>(0, ignoreRepeated: true)
     private let sensitiveUpdate = MetaDisposable()
     private var archivedRevision = 0
@@ -677,14 +670,6 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
             let check = getTheme(account: engine.account, slug: slug) |> map { _ in result("taken") }
                 |> `catch` { error -> AppDataSignal in .single(result(error == .slugInvalid ? "invalid" : "")) }
             return .single(LoomAppDataUpdate(.null)) |> then(check |> delay(0.2, queue: .mainQueue()))
-        case .nightSchedule: return night?.schedule
-        case .nightThemes:
-            guard let manager = hooks.accountManager else { return nil }
-            return hooks.nightThemes(combineLatest(autoNightSettings(accountManager: manager), engine.themes.themes(accountManager: manager)))
-                |> map { LoomAppDataUpdate($0.0, native: CatalogBinding(install: $0.1)) }
-        case .settingsCatalog(let inputMode):
-            guard inputMode != "off" else { return .single(LoomAppDataUpdate(.null)) }
-            return hooks.settingsCatalog(inputMode == "recent") |> map { LoomAppDataUpdate($0.0, native: CatalogBinding(install: $0.1)) }
         case .config(let key):
             return engine.data.subscribe(EngineItem.Configuration.App())
             |> map { configuration in LoomAppDataUpdate(LoomAppDataRecords.json(configuration.data?[key], depth: 0)) }
@@ -1368,13 +1353,6 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
                 default: return current
                 }
             }.startStandalone()
-        case .setNightTheme(let inputId):
-            guard let manager = hooks.accountManager, let theme = hooks.nightTheme(call, inputId) else { return }
-            _ = updateAutoNightSettingsInteractively(accountManager: manager) { $0.with(\.theme, theme) }.startStandalone()
-        case .setNightMode(let inputMode): night?.setMode(inputMode)
-        case .setNightHours(let inputFrom, let inputTo): night?.setHours(inputFrom, inputTo)
-        case .clearRecentSettings:
-            _ = engine.account.postbox.transaction { $0.replaceOrderedItemListItems(collectionId: ApplicationSpecificOrderedItemListCollectionId.settingsSearchRecentItems, items: []) }.startStandalone()
         case .deleteHiddenSpace: hooks.deleteHiddenSpace(call)
         case .setUsername(let inputName): _ = engine.peers.updateAddressName(domain: .account, name: (inputName ?? "")).startStandalone()
         case .setStickerSuggestion(let inputMode):
@@ -1544,12 +1522,6 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
         case let .applyBoosts(peer, slots): applyBoosts(peer, slots, call)
         case let .boost(peer, slot): applyFreeBoost(peer, slot, call)
         case .setDataSensitive: setDataSensitive(requestWrite, call)
-        case .locateNight:
-            guard let night else { return call.fail("unavailable") }
-            night.locate(call)
-        case .openSetting(let inputId, let inputIndex):
-            guard let id = Int64(inputId) else { return call.reply() }
-            hooks.openSetting(id, inputIndex, call)
         case .hiddenSpaceOpen: complete(call, hooks.visibility |> take(1), value: { .bool($0.isPrivate) })
         case .checkHiddenPhrase, .saveHiddenPhrase:
             let change: Bool? = if case .saveHiddenPhrase(let change) = requestWrite.fields { change } else { nil }

@@ -81,6 +81,7 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: InteractionConten
     }
     let images: SettingsRootImages
     private var isSearching = false
+    private var catalog: [SettingsSearchableItem<Context>] = []
     private let searchKeyboard = SettingsSearchKeyboard()
     private let sidebarDisposable = MetaDisposable()
     private var folders: Value = .null
@@ -115,6 +116,15 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: InteractionConten
         case .statusEffect:
             statusEffectUpdate = update
             return { [weak self] in self?.statusEffectUpdate = nil }
+        case .settingsCatalog:
+            guard case let .settingsCatalog(mode) = request.fields, mode != "off" else {
+                update(.null)
+                return {}
+            }
+            return (searchCatalog(recent: mode == "recent") |> deliverOnMainQueue).start(next: { [weak self] items, record in
+                if let items { self?.catalog = items }
+                update(record)
+            }).dispose
         case .settingsSidebar:
             self.update = update
             let skin = NotificationCenter.default.addObserver(forName: LoomSkinHost.changed, object: nil, queue: .main) { [weak self] _ in self?.publish() }
@@ -138,15 +148,35 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: InteractionConten
         case .openSectionScreen(let id): if let id, let controller = LoomScreens.controller(id, context: context, state: id == "settings.general" ? ["tabsHidden": .bool(LoomSkinHost.split?["navigationTabHeight"]?.asInt == 0)] : [:]) as? LoomScreenHost { presentController(controller, main: true) }
         case .searchSettings(let focused, _, _): search(focused: focused)
         case .settingsResponder: updateSearchKeyboard()
+        case .clearRecentSettings: context.engine.clearRecentSettingsSearchItems()
         default: break
         }
     }
     func write(_ request: LoomWriteRequest, call: LoomCall) {
         switch request.fields {
         case .openSettingsWallet: openWallet(call: call)
+        case let .openSetting(id, index): openResult(id, index: index, call: call)
         case .openSettingsHelp(let kind, let fromSearch): openHelp(kind, fromSearch: fromSearch, call: call)
         default: call.fail(.string("unsupported"))
         }
+    }
+    private func searchCatalog(recent: Bool) -> Signal<([SettingsSearchableItem<Context>]?, Value), NoError> {
+        let entries = settingsSearchableItems(context: context)
+        let menu = recent ? Signal<[SettingsSearchableItem<Context>]?, NoError>.single(nil) |> then(entries |> map(Optional.some)) : entries |> map(Optional.some)
+        let faq: Signal<[SettingsSearchableItem<Context>], NoError> = .single([]) |> then(recent && LoomSkinHost.token("accountInfoLayout", screen: "settings.root") != 1 ? .complete() : faqSearchableItems(context: context))
+        let history: Signal<[SettingsSearchableItemId]?, NoError> = recent ? context.engine.settingsSearchRecentItems() |> map(Optional.some) : .single(nil)
+        return combineLatest(menu, faq, history) |> map { items, questions, ids in
+            (items.map { $0 + questions }, ["items": items.map { .list($0.map(\.value)) } ?? .null,
+                                            "faq": .list(questions.map(\.value)), "recentIds": ids.map { .list($0.map { .string(String($0.index)) }) } ?? .null])
+        }
+    }
+    private func openResult(_ id: String, index: Int?, call: LoomCall) {
+        guard let position = index ?? catalog.firstIndex(where: { String($0.id.index) == id }), catalog.indices.contains(position), String(catalog[position].id.index) == id else { return call.reply() }
+        let item = catalog[position]
+        context.engine.addRecentSettingsSearchItem(item.id)
+        if let load = item.load { return call.complete(load(context), value: { $0 }) }
+        item.open(context, context.bindings.rootNavigation()) { [context] in presentSettingsSearchController($0, context: context) }
+        call.reply()
     }
     func attach(_ screen: LoomScreenController) {
         screen.images = images.source
@@ -259,7 +289,7 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: InteractionConten
         if focused {
             Analytics.shared.screens.showStandalone(.settingsSearch, owner: self, context: screen?.analyticsContext)
         } else {
-            data.catalog.removeAll()
+            catalog.removeAll()
             Analytics.shared.screens.hideStandalone(owner: self)
         }
     }
