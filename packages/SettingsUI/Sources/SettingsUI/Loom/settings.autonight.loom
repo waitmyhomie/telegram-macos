@@ -5,6 +5,7 @@ meta backKeyPassThrough = true
 meta swipeBackUsesDistanceThreshold = true
 meta structuralAnimation = 0
 meta priority = "medium"
+meta host = "SettingsUI.NightPage"
 
 import account
 import ui

@@ -107,7 +107,7 @@ func applyDarkModeToggle(context: any AccountContextProtocol, disableAutoNight: 
     }
 }
 
-public func nightModeChanged(_ system: Bool) {
+func nightModeChanged(_ system: Bool) {
     if system { sendThemeModeSystem() }
     else { sendThemeModeChange(dark: theme.colors.isDark) }
 }
