@@ -149,9 +149,7 @@ final class InstantPageAudioPlayback: APDelegate {
                 break
             }
             let status = song.status
-            if playing, controller.state.status == .playing, let duration,
-               status.generationTimestamp.isFinite, status.generationTimestamp > 0,
-               status.timestamp.isFinite, status.baseRate.isFinite, status.baseRate > 0 {
+            if playing, controller.state.status == .playing, let duration, status.moves {
                 clock = LoomPlaybackClock.record(duration: duration, begin: status.generationTimestamp, offset: status.timestamp, speed: status.baseRate, seek: status.seekId)
             }
         }
@@ -170,17 +168,9 @@ final class InstantPageAudioPlayback: APDelegate {
         ])
     }
 
-    private func changed(for controller: APController) {
+    func playbackDidChange(for controller: APController, animated: Bool) {
         guard activeController === controller else { return }
         emit()
-    }
-
-    func songDidChanged(song: APSongItem, for controller: APController, animated: Bool) {
-        changed(for: controller)
-    }
-
-    func songDidChangedState(song: APSongItem, for controller: APController, animated: Bool) {
-        changed(for: controller)
     }
 
     func songDidStopPlaying(song: APSongItem, for controller: APController, animated: Bool) {
@@ -188,13 +178,5 @@ final class InstantPageAudioPlayback: APDelegate {
         buffering.set(nil)
         fetching = 0
         emit()
-    }
-
-    func playerDidChangedTimebase(song: APSongItem, for controller: APController, animated: Bool) {
-        changed(for: controller)
-    }
-
-    func audioDidCompleteQueue(for controller: APController, animated: Bool) {
-        changed(for: controller)
     }
 }

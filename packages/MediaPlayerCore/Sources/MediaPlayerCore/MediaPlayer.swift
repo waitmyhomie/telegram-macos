@@ -163,7 +163,6 @@ final class MediaPlayerContext {
 
     private var tickTimer: MediaPlayerTickTimer?
     
-    private var lastStatusUpdateTimestamp: Double?
     private let playerStatus: ValuePromise<MediaPlayerStatus>
     
     var actionAtEnd: MediaPlayerActionAtEnd = .stop
@@ -326,8 +325,6 @@ final class MediaPlayerContext {
         let disposable = MetaDisposable()
         self.state = .seeking(frameSource: frameSource, timestamp: timestamp, seekState: seekState, disposable: disposable, action: action, enableSound: self.enableSound)
 
-        self.lastStatusUpdateTimestamp = nil
-        
         let seekResult = frameSource.seek(timestamp: timestamp) |> deliverOn(self.queue)
         
         disposable.set(seekResult.start(next: { [weak self] seekResult in
@@ -424,7 +421,6 @@ final class MediaPlayerContext {
                     case .pause:
                         self.state = .paused(loadedState)
                     }
-                    self.lastStatusUpdateTimestamp = nil
                     self.tick()
                 }
             })
@@ -435,7 +431,6 @@ final class MediaPlayerContext {
             case .pause:
                 self.state = .paused(loadedState)
             }
-            self.lastStatusUpdateTimestamp = nil
             self.tick()
         }
     }
@@ -444,33 +439,25 @@ final class MediaPlayerContext {
         assert(self.queue.isCurrent())
         self.pausedForVisibility = false
         
+        let ended = self.stoppedAtEnd
+        self.stoppedAtEnd = false
         switch self.state {
         case .empty:
-            self.stoppedAtEnd = false
-            self.lastStatusUpdateTimestamp = nil
             if self.enableSound {
                 _ = self.startAudioRenderer()
             }
             self.seek(timestamp: initialTimestamp, action: .play)
         case .seeking:
-            self.stoppedAtEnd = false
             self.updateSeekAction(.play)
-            self.lastStatusUpdateTimestamp = nil
         case let .paused(loadedState):
-            if loadedState.lostAudioSession && !self.stoppedAtEnd {
-                let timestamp = loadedState.controlTimebase.seconds
-                self.seek(timestamp: timestamp, action: .play)
+            if ended || loadedState.lostAudioSession {
+                self.seek(timestamp: ended ? 0.0 : loadedState.controlTimebase.seconds, action: .play)
             } else {
-                self.lastStatusUpdateTimestamp = nil
-                if self.stoppedAtEnd {
-                    self.seek(timestamp: 0.0, action: .play)
-                } else {
-                    self.state = .playing(loadedState)
-                    self.tick()
-                }
+                self.state = .playing(loadedState)
+                self.tick()
             }
         case .playing:
-            self.stoppedAtEnd = false
+            break
         }
     }
     
@@ -478,7 +465,6 @@ final class MediaPlayerContext {
         assert(self.queue.isCurrent())
         
         if !self.enableSound {
-            self.lastStatusUpdateTimestamp = nil
             self.enableSound = true
             self.seek(timestamp: 0.0, action: .play)
         }
@@ -491,9 +477,7 @@ final class MediaPlayerContext {
         switch self.state {
         case .empty:
             break
-        case let .playing(currentLoadedState):
-            loadedState = currentLoadedState
-        case let .paused(currentLoadedState):
+        case let .playing(currentLoadedState), let .paused(currentLoadedState):
             loadedState = currentLoadedState
         case let .seeking(_, timestamp, _, disposable, action, _):
             self.state = .empty
@@ -505,7 +489,6 @@ final class MediaPlayerContext {
         if let loadedState = loadedState {
             self.enableSound = !self.enableSound
             let timestamp = loadedState.controlTimebase.seconds
-            self.lastStatusUpdateTimestamp = timestamp
             self.seek(timestamp: timestamp)
         }
         
@@ -530,7 +513,6 @@ final class MediaPlayerContext {
         let changed = self.baseRate != baseRate
         self.baseRate = baseRate
         if changed { self.refreshPendingSeekStatus() }
-        self.lastStatusUpdateTimestamp = nil
         self.tick()
         self.audioRenderer?.renderer.setBaseRate(baseRate)
     }
@@ -544,7 +526,6 @@ final class MediaPlayerContext {
             break
         case .seeking:
             self.updateSeekAction(.pause)
-            self.lastStatusUpdateTimestamp = nil
         case let .paused(loadedState):
             if lostAudioSession {
                 loadedState.lostAudioSession = true
@@ -554,7 +535,6 @@ final class MediaPlayerContext {
                 loadedState.lostAudioSession = true
             }
             self.state = .paused(loadedState)
-            self.lastStatusUpdateTimestamp = nil
             self.tick()
         }
     }
@@ -722,11 +702,7 @@ final class MediaPlayerContext {
         } else {
             playbackStatus = .paused
         }
-        if self.lastStatusUpdateTimestamp == nil || self.lastStatusUpdateTimestamp! < statusTimestamp + 500 {
-            lastStatusUpdateTimestamp = statusTimestamp
-            let status = MediaPlayerStatus(generationTimestamp: statusTimestamp, duration: duration, dimensions: CGSize(), timestamp: min(max(timestamp, 0.0), duration), baseRate: self.baseRate, volume: self.volume, seekId: self.seekId, status: playbackStatus)
-            self.playerStatus.set(status)
-        }
+        self.playerStatus.set(MediaPlayerStatus(generationTimestamp: statusTimestamp, duration: duration, dimensions: CGSize(), timestamp: min(max(timestamp, 0.0), duration), baseRate: self.baseRate, volume: self.volume, seekId: self.seekId, status: playbackStatus))
 
         if performActionAtEndNow {
             if !self.stoppedAtEnd {
@@ -760,12 +736,12 @@ public enum MediaPlayerPlaybackStatus: Equatable {
 }
 
 public struct MediaPlayerStatus: Equatable {
-    public let generationTimestamp: Double
-    public let duration: Double
+    public var generationTimestamp: Double
+    public var duration: Double
     public let dimensions: CGSize
-    public let timestamp: Double
+    public var timestamp: Double
     public let baseRate: Double
-    public let volume: Float
+    public var volume: Float
     public let seekId: Int
     public let status: MediaPlayerPlaybackStatus
     public let isFailed: Bool
@@ -784,14 +760,19 @@ public struct MediaPlayerStatus: Equatable {
 
 public extension MediaPlayerStatus {
     var isPlayRequested: Bool { [.playing, .buffering(initial: true, whilePlaying: true), .buffering(initial: false, whilePlaying: true)].contains(status) }
-    func withUpdatedVolume(_ volume: Float) -> MediaPlayerStatus {
-        return MediaPlayerStatus(generationTimestamp: self.generationTimestamp, duration: self.duration, dimensions: self.dimensions, timestamp: self.timestamp, baseRate: self.baseRate, volume: volume, seekId: self.seekId, status: self.status, isFailed: self.isFailed)
+    var moves: Bool {
+        status == .playing && [timestamp, duration, baseRate, generationTimestamp].allSatisfy(\.isFinite) && min(duration, baseRate, generationTimestamp) > 0
     }
-    func withUpdatedTimestamp(_ timestamp: Double) -> MediaPlayerStatus {
-        return MediaPlayerStatus(generationTimestamp: self.generationTimestamp, duration: self.duration, dimensions: self.dimensions, timestamp: timestamp, baseRate: self.baseRate, volume: self.volume, seekId: self.seekId, status: self.status, isFailed: self.isFailed)
+    func advanced(to time: Double) -> MediaPlayerStatus {
+        var status = self
+        if moves { status.timestamp = min(duration, max(0, timestamp + max(0, time - generationTimestamp) * baseRate)) }
+        return status
     }
-    func withUpdatedDuration(_ duration: Double) -> MediaPlayerStatus {
-        return MediaPlayerStatus(generationTimestamp: self.generationTimestamp, duration: duration, dimensions: self.dimensions, timestamp: self.timestamp, baseRate: self.baseRate, volume: self.volume, seekId: self.seekId, status: self.status, isFailed: self.isFailed)
+    func continues(_ last: MediaPlayerStatus) -> Bool {
+        var expected = last.advanced(to: generationTimestamp)
+        guard moves, last.moves, abs(expected.timestamp - timestamp) < 0.1 else { return false }
+        (expected.timestamp, expected.generationTimestamp) = (timestamp, generationTimestamp)
+        return expected == self
     }
 }
 
@@ -883,13 +864,7 @@ public final class MediaPlayer {
         }
     }
     
-    public func seek(timestamp: Double) {
-        contextRef.with { context in
-            context.seek(timestamp: timestamp)
-        }
-    }
-
-    public func seek(timestamp: Double, play: Bool?) {
+    public func seek(timestamp: Double, play: Bool? = nil) {
         contextRef.with { context in
             context.seek(timestamp: timestamp, play: play)
         }
