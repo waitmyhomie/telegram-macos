@@ -43,7 +43,6 @@ public protocol ChatInputTextViewDelegate: AnyObject {
     func inputViewIsEnabled(_ event: PlatformInputEvent) -> Bool
     func inputViewProcessFormat(_ event: PlatformInputEvent) -> Bool
     func inputViewProcessEnter(_ theEvent: PlatformInputEvent) -> Bool
-    func inputViewMaybeClosed() -> Bool
     
     var acceptsPastedImages: Bool { get }
     func inputViewProcessPastepoard(_ pboard: PlatformPasteboard) -> Bool
@@ -989,8 +988,6 @@ extension ChatInputTextView {
             insertNewline()
             quoteContinuation = quote.map { (location: self.textView.selectedRange().location, quote: $0) }
             return true
-        case "escape":
-            return delegate.inputViewMaybeClosed()
         case "ignore":
             return true
         default:

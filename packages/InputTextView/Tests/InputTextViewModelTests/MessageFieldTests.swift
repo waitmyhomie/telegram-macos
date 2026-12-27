@@ -71,6 +71,12 @@ final class MessageFieldTests: XCTestCase {
         window.send(FieldEvent(kind, in: window, at: session.windowPoint(fromEditor: CGPoint(x: last ? rect.maxX : rect.minX, y: rect.midY)), clicks: clicks))
     }
 
+    func testOnlyTheFieldOfAChatWaitsForAPressToOpenTheKeyboard() throws {
+        let responder = try XCTUnwrap(session.responder as? LoomView), usual = responder.opensKeyboard
+        XCTAssertNotNil(session.makeLoomSurface(nativeControl: LoomPlatformInput(session.scrollView)))
+        XCTAssertEqual([usual, responder.opensKeyboard], [nil, false])
+    }
+
     func testAnObserverHearsTheEditsOfItsOwnFieldOnly() {
         var changes = 0
         let observation = session.observeTextChanges { changes += 1 }

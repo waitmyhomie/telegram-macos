@@ -90,7 +90,7 @@ public final class LoomRichInputControl: LoomSecretInput, LoomHostProvider, Loom
     private let textView: InputEditingSession
     private lazy var loomSurface: LoomView = {
         let images = LoomClosureImageSource(prefix: "rich-input-emoji:") { [weak self] _ in self?.surfaceEmoji?.image }
-        guard let surface = textView.makeLoomSurface(images: images, masksToBounds: false) else {
+        guard let surface = textView.makeLoomSurface(masksToBounds: false, images: images) else {
             preconditionFailure("Rich input Loom surface is missing")
         }
         surface.onFrameSizeChange = { [weak self] _, _ in self?.layoutSubviews() }

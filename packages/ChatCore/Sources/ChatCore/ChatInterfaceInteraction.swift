@@ -171,7 +171,7 @@ public final class ChatInteraction {
     }
 
     private func open(_ url: String, confirm: Bool = false) {
-        inAppLink.execute(inApp(for: url as NSString, context: context, openInfo: openInfo, hashtag: modalSearch, command: sendPlainText, applyProxy: applyProxy, confirm: confirm), nil)
+        inAppLink.execute(inApp(for: url as NSString, context: context, openInfo: openInfo, hashtag: { _ in }, command: sendPlainText, applyProxy: applyProxy, confirm: confirm), nil)
     }
 
     private func cancelMessageWaits() {
@@ -543,7 +543,14 @@ public final class ChatInteraction {
         }
     }
     
-    public var setupReplyMessage: (Message?, EngineMessageReplySubject?) -> Void = { _, _ in}
+    public var setupReplyMessage: (Message?, EngineMessageReplySubject?) -> Void = { _, _ in } {
+        didSet {
+            setupReplyMessage = { [weak self, setupReplyMessage] message, subject in
+                setupReplyMessage(message, subject)
+                if subject != nil, self?.presentation.interfaceState.replyMessageId == subject { self?.openKeyboard() }
+            }
+        }
+    }
     public var deleteMessages: ([MessageId], (() -> ModalMorphRegion?)?) -> Void = {_, _ in }
     public var forwardMessages: ([Message]) -> Void = {_ in}
     public var presentForwardingPicker: (([Message], AnalyticsContext, AnalyticsFlows.ChatForwardPicker.EntryPoint?, AnalyticsForwardPickerJourney?) -> Void)?
@@ -650,7 +657,17 @@ public final class ChatInteraction {
             sendMedias(medias, caption, collage, additionalText, silent, schedule, spoiler, effect, leadingText)
         }
     }
-    public var focusInputField:()->Void = {}
+    private var editRequest: MessageId?
+    private func openKeyboard() { (context.window.focusTarget as? LoomView)?.opensKeyboard? = true }
+    public var focusInputField: () -> Void = {} {
+        didSet {
+            focusInputField = { [weak self, focusInputField] in
+                focusInputField()
+                if let id = self?.editRequest, self?.presentation.interfaceState.editState?.message.id == id { self?.openKeyboard() }
+                self?.editRequest = nil
+            }
+        }
+    }
     public var openInfo:(PeerId, Bool, MessageId?, ChatInitialAction?) -> Void = {_,_,_,_  in}
     public var openInfoWithAnalytics: ((PeerId, Bool, MessageId?, ChatInitialAction?, AnalyticsContext) -> Void)?
     public func openInfoObserved(_ peerId: PeerId, _ toChat: Bool, _ postId: MessageId?, _ action: ChatInitialAction?, analyticsContext: AnalyticsContext) {
@@ -674,14 +691,15 @@ public final class ChatInteraction {
         }
         openInfoObserved(peerId, toChat, postId, action, analyticsContext: origin)
     }
-    public var beginEditingMessage:(Message?) -> Void = {_ in}
+    public var beginEditingMessage: (Message?) -> Void = { _ in } {
+        didSet { beginEditingMessage = { [weak self, beginEditingMessage] in self?.editRequest = $0?.id; beginEditingMessage($0) } }
+    }
     public var requestMessageActionCallback:(MessageId, Bool, (requiresPassword: Bool, data: MemoryBuffer)?) -> Void = {_,_,_  in}
     public var inlineAudioPlayer:(APController) -> Void = {_ in}
     public var movePeerToInput:(Peer) -> Void = {_ in}
     public var sendInlineResult:(ChatContextResultCollection,ChatContextResult) -> Void = {_,_  in}
     public var scrollToLatest:(Bool)->Void = {_ in}
     public var shareSelfContact:(MessageId?)->Void = {_ in}
-    public var modalSearch:(String)->Void = {_ in }
     public var sendCommand:(ChatInputCommand)->Void = {_ in }
     public var switchInlinePeer:(PeerId, ChatInitialAction)->Void = {_,_  in}
     public var presentPreviewSender:([URL], Bool, Updated_ChatTextInputState?, AnalyticsContext)->Void = {_,_,_,_ in}
@@ -831,7 +849,6 @@ public final class ChatInteraction {
     public var boostToUnrestrict:(BoostChannelSource)->Void = { _ in }
     public var messageProgress: (MessageId) -> LoomSpinnerBinding? = { _ in nil }
     
-    public var executeReplymarkup:(MessageId)->Void = { _ in }
     public var toggleUnderMouseMessage:()->Void = { }
     
     public var showStory: (MessageId, StoryId, AnalyticsContext?) -> Void = { _, _, _ in }
@@ -1582,9 +1599,7 @@ public final class ChatInteraction {
             
         }
 
-        return ReplyMarkupInteractions(proccess: { [weak self] _,_ in
-            self?.executeReplymarkup(keyboardMessage.id)
-        })
+        return ReplyMarkupInteractions(proccess: { _, _ in })
     }
     
     private var savedInterfaceState: ChatInterfaceState {

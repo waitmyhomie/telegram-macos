@@ -26,7 +26,6 @@ class TestInputHost: ChatInputTextViewDelegate {
     func inputViewIsEnabled(_ event: PlatformInputEvent) -> Bool { true }
     func inputViewProcessFormat(_ event: PlatformInputEvent) -> Bool { false }
     func inputViewProcessEnter(_ theEvent: PlatformInputEvent) -> Bool { false }
-    func inputViewMaybeClosed() -> Bool { false }
     let acceptsPastedImages = true
     func inputViewProcessPastepoard(_ pboard: PlatformPasteboard) -> Bool { false }
     func inputViewCopyAttributedString(_ attributedString: NSAttributedString) -> Bool { false }

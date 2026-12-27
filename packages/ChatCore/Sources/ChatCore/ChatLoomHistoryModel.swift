@@ -157,7 +157,6 @@ public final class ChatLoomHistoryModel: HostedRowOwner, InteractionContentViewP
     private static let viewportOwners = NSMapTable<AnyObject, ChatLoomHistoryModel>.weakToWeakObjects()
     private var mountedViewport: LoomView?
     private let initialViewportFrame: NSRect
-    public var onFrameSize: ((NSSize) -> Void)?
     public var onWindowChange: ((PlatformWindow?) -> Void)?
     private var liveResizing = false
     private var liveResizeWidth: CGFloat = 0
@@ -221,11 +220,7 @@ public final class ChatLoomHistoryModel: HostedRowOwner, InteractionContentViewP
                 }
             }
         }
-        view.onFrameSizeChange = { [weak self] previous, current in
-            guard let self else { return }
-            self.frameDidChange(from: previous)
-            self.onFrameSize?(current)
-        }
+        view.onFrameSizeChange = { [weak self] previous, _ in self?.frameDidChange(from: previous) }
         view.hostedAccessibilityList = LoomHostedAccessibilityList(
             isEnabled: { Platform.accessibilityTreeEnabled },
             rows: { [weak self] in self?.accessibilityRowElements() ?? [] },
