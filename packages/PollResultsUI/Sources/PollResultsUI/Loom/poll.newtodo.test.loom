@@ -73,12 +73,20 @@ test "paste splits lines by unicode newlines, honors blank lines in limit, and t
     expect(state("tasks")[2].text == "third")
 }
 
-test "paste honors task limit with CRLF blank lines and unicode separators" {
+test "paste fills the task limit when CRLF or blank lines separate the lines" {
     set(data: ["ready": true, "mode": "create", "title": nil, "titleEntities": [], "tasks": [], "titleLimit": 32, "taskTextLimit": 10, "taskLimit": 3, "othersCanComplete": nil, "othersCanAdd": nil, "premium": true, "focusedTaskId": nil])
     handle("paste", args: ["task.1", "first" + base64Decode("DQo=") + "second" + base64Decode("DQo=") + "third"])
-    expect(count(state("tasks")) == 2)
+    expect(count(state("tasks")) == 3)
     expect(state("tasks")[0].text == "first")
     expect(state("tasks")[1].text == "second")
+    expect(state("tasks")[2].text == "third")
+
+    set(tasks: [["id": "task.1", "text": "", "entities": [], "enabled": true, "taskId": nil]], nextTaskId: 2)
+    handle("paste", args: ["task.1", replace("........................................", ".", "\n") + "Tent\n\n  \nStove\n\n\nMap\n\nRope"])
+    expect(count(state("tasks")) == 3)
+    expect(state("tasks")[0].text == "Tent")
+    expect(state("tasks")[1].text == "Stove")
+    expect(state("tasks")[2].text == "Map")
 }
 
 test "paste splits unicode newlines and truncates emoji by grapheme" {
