@@ -1,5 +1,5 @@
 diff --git a/packages/LoomTelegram/Sources/LoomTelegram/Resources/prelude.loom b/packages/LoomTelegram/Sources/LoomTelegram/Resources/prelude.loom
-index f5112b36d..3148aea2f 100644
+index f5112b36d..a3cf26dd2 100644
 --- a/packages/LoomTelegram/Sources/LoomTelegram/Resources/prelude.loom
 +++ b/packages/LoomTelegram/Sources/LoomTelegram/Resources/prelude.loom
 @@ -1201,7 +1201,8 @@ component SegmentBarItem(title, selected, separator, width, height) {
@@ -7,7 +7,7 @@ index f5112b36d..3148aea2f 100644
  component MenuRow(title, icon = "", key = "", checked = false, submenu = false, destructive = false, enabled = true, iconSpace = false, selected = false, pick = -1, lottie = "", hot = false, spans = nil, wrap = 0, badge = "", badgeSpace = false, nameMark = nil, lock = "", lockWidth = 9, checkImage = "icon.menuSelected", drawable = nil, custom = nil, height = 26, accessory = nil, extra = 0, loading = "", afterName = nil, reserve = nil, arrowSpace = false, hoverText = "", hoverLottie = "", textTop = 2, spansTop = 2, ink = "text@0.85", iconInk = "text@0.85", detail = "", detailInk = "secondary", sliderPreset = nil, folderMark = nil) {
      let simple = drawable == nil && custom == nil && detail == "" && (spans == nil || !contains(title, "\n")) && wrap == 0 && (!checked || checkImage == "icon.menuSelected") && badge == "" && !badgeSpace && nameMark == nil && lock == "" && accessory == nil && extra == 0 && loading == "" && afterName == nil && reserve == nil && hoverText == "" && hoverLottie == ""
 -    let plain = simple ? ["folderMark": folderMark, "sliderPreset": sliderPreset, "animation": lottie, "image": icon, "column": iconSpace, "submenu": submenu, "arrowSpace": arrowSpace, "shortcut": keyLabel(key), "destructive": destructive, "ink": ink, "iconInk": iconInk, "checked": checked, "spans": spans] : nil
-+    let shortcut = keyLabel("(" + key + ")") == "" ? "" : keyLabel(key)
++    let shortcut = keyLabel("(⌘)") == "" ? "" : keyLabel(key)
 +    let plain = simple ? ["folderMark": folderMark, "sliderPreset": sliderPreset, "animation": lottie, "image": icon, "column": iconSpace, "submenu": submenu, "arrowSpace": arrowSpace, "shortcut": shortcut, "destructive": destructive, "ink": ink, "iconInk": iconInk, "checked": checked, "spans": spans] : nil
      MenuRowFrame(title: title, pick: pick, plain: plain, enabled: enabled, selected: selected, height: height, wrap: detail != "" ? max(wrap, 1) : wrap, value: hoverLottie == "" && hoverText != "" ? hoverText : checked || lottie == "menu_check_selected" ? l10n("VoiceOver.Common.Checked") : (nameMark.label ?? "")) {
          if drawable != nil {
