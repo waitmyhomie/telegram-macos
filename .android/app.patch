@@ -1,0 +1,313 @@
+diff --git a/packages/TelegramHost/Android/README.md b/packages/TelegramHost/Android/README.md
+new file mode 100644
+index 000000000..7cfee3d61
+--- /dev/null
++++ b/packages/TelegramHost/Android/README.md
+@@ -0,0 +1,77 @@
++# Telegram Android preview
++
++`build.sh` cross-builds the full Telegram app and makes `TelegramAndroid.apk` for
++arm64-v8a (Android 9 / API 28 and later). It runs on macOS and x86_64 Linux.
++The APK uses the same local debug signing keystore in the scratch folder, even
++when `CONFIGURATION=release` selects optimized Swift code. It is not a store
++release or a production signing pipeline.
++
++## Build host
++
++- Swift.org Swift **6.4.4** for the host, plus the matching Android Swift SDK.
++  On Mac the script looks in `~/Library/Developer/Toolchains` as before; on
++  Linux put the installed Swift.org toolchain on `PATH`.
++- Android SDK platform **36**, build tools **36.0.0**, and **NDK r30**
++  (`30.0.16248370`), plus the SDK platform tools (`adb`) to install and test.
++  Swift 6.4's Android SDK is built with NDK r30; use the matching C++ runtime
++  rather than r28, which can fail to load the app. The r30 Linux NDK host
++  binaries are x86_64; Linux ARM64 build hosts are not supported here.
++- JDK 21, Rust **1.100.0** with the `aarch64-linux-android` target, `cargo-ndk`
++  **4.1.2**, Python 3 and `zip`. On Linux install ImageMagick (`magick` or
++  `convert`) for the same five launcher icon sizes; macOS keeps `sips`.
++- The engine from [`tools/engine`](../../../tools/engine/README.md), prepared
++  using its documented public `loom-macos-pin` Telegram-iOS sources if the
++  private gitlink is unavailable. Follow that README for the staged engine
++  and nested submodules, not a prebuilt engine from an unknown revision.
++
++Install the matching Swift SDK using the checksum published in the
++[Swift.org Android guide](https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html):
++
++```sh
++swift sdk install https://download.swift.org/swift-6.4.4-release/android-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_android.artifactbundle.tar.gz --checksum 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
++rustup toolchain install 1.100.0 --profile minimal
++rustup target add aarch64-linux-android --toolchain 1.100.0
++cargo +1.100.0 install cargo-ndk --version 4.1.2 --locked
++```
++
++With the official Android SDK command-line tools installed and licenses already
++accepted for your SDK, install `platforms;android-36`, `build-tools;36.0.0`,
++`ndk;30.0.16248370` and `platform-tools` with `sdkmanager`.
++
++From the repository root after initializing its dependencies:
++
++```sh
++python3 -B tools/engine/stage.py ../telegram-engine
++CONFIGURATION=release ENGINE=../telegram-engine packages/TelegramHost/Android/build.sh
++```
++
++The script uses `ANDROID_HOME` or `ANDROID_SDK_ROOT` if set; otherwise
++`~/Library/Android/sdk` on Mac and `~/Android/Sdk` on Linux. `ANDROID_NDK_HOME`
++can name a compatible NDK explicitly. On Linux, if `JAVA_HOME` is unset, it
++uses the JDK that provides `javac` on `PATH`; on Mac it keeps the Homebrew
++`openjdk@21` default. The Android Swift runtime is in the host's default Swift
++SDK directory (Linux `$XDG_CONFIG_HOME/swiftpm/swift-sdks`, or
++`~/.swiftpm/swift-sdks` when XDG is unset; Mac `~/Library/org.swift.swiftpm/swift-sdks`).
++Use `SWIFT_RUNTIME` for a different runtime directory matching the installed SDK.
++`JOBS`, `SCRATCH`, `RUSTUP_TOOLCHAIN`, `LOOM_ANDROID_HOST`, `PRODUCTS`, and
++`SKIP_SWIFT` remain available. `SKIP_SWIFT=1` packages an already-built matching
++product; it is not a new native build.
++
++For preview testing, use a fresh installed sample app on an authorized arm64
++phone or compatible emulator. `adb shell setprop debug.telegram.arguments --sample`
++requests the made-up account. The sample seeding code is compiled in debug builds;
++release sample support is tracked separately in [Loom #3887](https://github.com/TelegramMessenger/Loom/issues/3887).
++A release APK that only compiles but cannot start the sample account is not a
++verified sample-app result. Do not sign in with a real account just to exercise
++this path, or include `TELEGRAM_API_ID` or `TELEGRAM_API_HASH` in a commit or QA artifact.
++
++The Linux host/script regression is:
++
++```sh
++python3 -B packages/TelegramHost/Android/test_build.py
++```
++
++It runs the script against controlled SDK/compiler/package/signing boundaries,
++with the actual Linux CPU/path discovery and ImageMagick resizing the original
++project icon. It does not build, sign or install a real APK. A separate complete
++native release APK build and real sample launch are required to qualify the port.
+diff --git a/packages/TelegramHost/Android/build.sh b/packages/TelegramHost/Android/build.sh
+index 3de939ddd..8b023d512 100755
+--- a/packages/TelegramHost/Android/build.sh
++++ b/packages/TelegramHost/Android/build.sh
+@@ -6,23 +6,66 @@ host="$(dirname "$here")"
+ root="$(cd "$host/../.." && pwd)"
+ loom="$root/packages/Loom/Devkit/android"
+ 
+-export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+-export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
+-export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}"
+-export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.100.0}"
+ swift_version=6.4.4-RELEASE
+-export PATH="$HOME/Library/Developer/Toolchains/swift-$swift_version.xctoolchain/usr/bin:$HOME/.cargo/bin:$JAVA_HOME/bin:$ANDROID_HOME/build-tools/36.0.0:$PATH"
++case "$(uname -s)" in
++    Darwin)
++        default_sdk="$HOME/Library/Android/sdk"
++        default_java=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
++        swift_path="$HOME/Library/Developer/Toolchains/swift-$swift_version.xctoolchain/usr/bin:"
++        sdk_store="$HOME/Library/org.swift.swiftpm/swift-sdks"
++        ndk_host=darwin-x86_64
++        default_jobs=(sysctl -n hw.ncpu)
++        resize=(sips)
++        ;;
++    Linux)
++        [[ "$(uname -m)" == x86_64 ]] || { echo "Android NDK r30 requires an x86_64 Linux build host" >&2; exit 1; }
++        default_sdk="$HOME/Android/Sdk"
++        if [[ -z "${JAVA_HOME:-}" ]]; then
++            javac_path="$(command -v javac)" || { echo "Install JDK 21 or set JAVA_HOME" >&2; exit 1; }
++            default_java="$(dirname "$(dirname "$(readlink -f "$javac_path")")")"
++        fi
++        swift_path=""
++        sdk_store="${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/swiftpm}"
++        sdk_store="${sdk_store:-$HOME/.swiftpm}/swift-sdks"
++        ndk_host=linux-x86_64
++        default_jobs=(getconf _NPROCESSORS_ONLN)
++        if command -v magick >/dev/null; then
++            resize=(magick)
++        elif command -v convert >/dev/null; then
++            resize=(convert)
++        else
++            echo "Install ImageMagick to resize the Android icons" >&2; exit 1
++        fi
++        ;;
++    *) echo "Android build hosts supported: macOS and x86_64 Linux" >&2; exit 1 ;;
++esac
++
++export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$default_sdk}}"
++# Swift 6.4's Android runtime uses NDK r30 (including libc++_shared.so).
++export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/30.0.16248370}"
++export JAVA_HOME="${JAVA_HOME:-$default_java}"
++export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.100.0}"
++export PATH="$swift_path$HOME/.cargo/bin:$JAVA_HOME/bin:$ANDROID_HOME/build-tools/36.0.0:$PATH"
+ 
+ configuration="${CONFIGURATION:-debug}"
+ scratch="${SCRATCH:-$host/.build/android}"
+-jobs="${JOBS:-$(sysctl -n hw.ncpu)}"
++jobs="${JOBS:-$("${default_jobs[@]}")}"
++[[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo "JOBS must be a positive integer" >&2; exit 1; }
+ mkdir -p "$scratch"
+ scratch="$(cd "$scratch" && pwd)"
+ 
+ platform="$ANDROID_HOME/platforms/android-36/android.jar"
+-ndk="$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*)"
++ndk="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$ndk_host"
+ sysroot="$ndk/sysroot/usr/lib/aarch64-linux-android"
+-runtime="${SWIFT_RUNTIME:-$HOME/Library/org.swift.swiftpm/swift-sdks/swift-${swift_version}_android.artifactbundle/swift-android/swift-resources/usr/lib/swift-aarch64/android}"
++runtime="${SWIFT_RUNTIME:-$sdk_store/swift-${swift_version}_android.artifactbundle/swift-android/swift-resources/usr/lib/swift-aarch64/android}"
++
++[[ -x "$JAVA_HOME/bin/javac" ]] || { echo "$JAVA_HOME has no javac; install JDK 21 or set JAVA_HOME" >&2; exit 1; }
++[[ -f "$platform" ]] || { echo "Install Android platform 36 in $ANDROID_HOME" >&2; exit 1; }
++[[ -x "$ndk/bin/llvm-readelf" && -x "$ndk/bin/llvm-strip" && -d "$sysroot/28" ]] || { echo "Install Android NDK r30 for $ndk_host in $ANDROID_NDK_HOME" >&2; exit 1; }
++[[ -f "$runtime/libswiftCore.so" ]] || { echo "Install the matching Swift $swift_version Android SDK or set SWIFT_RUNTIME" >&2; exit 1; }
++for tool in "${resize[0]}" javac d8 aapt2 zip zipalign keytool apksigner; do
++    command -v "$tool" >/dev/null || { echo "Missing Android build tool: $tool" >&2; exit 1; }
++done
+ 
+ export LOOM_PORTABLE=1
+ export PYTHON="${PYTHON:-$(python3 -c 'import sys; print(sys.executable)')}"
+@@ -57,7 +100,12 @@ python3 -B "$here/pack.py" libraries --readelf "$ndk/bin/llvm-readelf" --system
+ icon="$root/Telegram-Mac/Assets.xcassets/AppIcon.appiconset/Logo_512.png"
+ for density in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+     mkdir -p "$apk/icons/mipmap-${density%:*}"
+-    sips -Z "${density#*:}" "$icon" --out "$apk/icons/mipmap-${density%:*}/icon.png" > /dev/null
++    target="$apk/icons/mipmap-${density%:*}/icon.png"
++    if [[ "${resize[0]}" == sips ]]; then
++        sips -Z "${density#*:}" "$icon" --out "$target" > /dev/null
++    else
++        "${resize[@]}" "$icon" -resize "${density#*:}x${density#*:}" "$target"
++    fi
+ done
+ find "$loom/java" -name '*.java' -print0 | xargs -0 javac --release 11 -Xlint:-options -classpath "$platform" -d "$apk/classes"
+ find "$apk/classes" -name '*.class' -print0 | xargs -0 d8 --min-api 28 --lib "$platform" --output "$apk"
+diff --git a/packages/TelegramHost/Android/test_build.py b/packages/TelegramHost/Android/test_build.py
+new file mode 100644
+index 000000000..62551b85b
+--- /dev/null
++++ b/packages/TelegramHost/Android/test_build.py
+@@ -0,0 +1,131 @@
++"""Linux host/script regression. SDK/Swift/Rust/signing tools are controlled seams.
++ImageMagick, shell, host CPU/path discovery and original icon are real.
++The fixture output is NOT a real APK and is discarded with the temporary tree.
++"""
++import hashlib,json,os,shutil,struct,subprocess,sys,tempfile,unittest
++from pathlib import Path
++
++HERE=Path(__file__).resolve().parent
++SCRIPT=Path(os.environ.get('ANDROID_BUILD_TEST_SCRIPT',HERE/'build.sh')).resolve()
++ICON=Path(os.environ.get('ANDROID_BUILD_TEST_ICON',HERE.parents[2]/'Telegram-Mac/Assets.xcassets/AppIcon.appiconset/Logo_512.png')).resolve()
++DENSITIES={'mdpi':48,'hdpi':72,'xhdpi':96,'xxhdpi':144,'xxxhdpi':192}
++VERSION='swift-6.4.4-RELEASE_android.artifactbundle/swift-android/swift-resources/usr/lib/swift-aarch64/android'
++SCRIPT_TOOL='''#!/usr/bin/env python3
++import json,os,shutil,subprocess,sys,zipfile
++from pathlib import Path
++kind=Path(sys.argv[0]).name;args=sys.argv[1:]
++with open(os.environ['TEST_LOG'],'a') as f:f.write(json.dumps({'tool':kind,'argv':args,'cwd':os.getcwd(),'env':{k:os.environ.get(k) for k in ('ANDROID_HOME','ANDROID_NDK_HOME','JAVA_HOME','RUSTUP_TOOLCHAIN','LOOM_PORTABLE','TELEGRAM_ENGINE','CLIENT_NATIVE_LIBRARY','LOOM_ANDROID_HOST')}})+'\\n')
++def value(flag):return Path(args[args.index(flag)+1])
++if kind=='swift' and '--show-bin-path' in args:print(os.environ['TEST_PRODUCTS'])
++elif kind=='javac':
++ p=value('-d')/'org/telegram/loom/android/Fake.class';p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b'controlled class fixture')
++elif kind=='d8': (value('--output')/'classes.dex').write_bytes(b'controlled dex fixture')
++elif kind=='aapt2':
++ with zipfile.ZipFile(value('-o'),'w') as z:z.writestr('FIXTURE-NOT-AN-APK','controlled aapt2 boundary')
++elif kind=='zipalign':shutil.copyfile(args[-2],args[-1])
++elif kind=='keytool':value('-keystore').write_bytes(b'fake signing boundary; not a key')
++elif kind=='apksigner' and args[0]=='sign':shutil.copyfile(args[-1],value('--out'))
++elif kind=='apksigner' and args[0]=='verify':assert Path(args[-1]).is_file() and args[-1].endswith('TelegramAndroid.apk')
++elif kind=='sips':subprocess.run([os.environ['TEST_IMAGE_TOOL'],args[2],'-resize',args[1]+'x'+args[1],args[4]],check=True)
++elif kind=='sysctl':assert args==['-n','hw.ncpu'];print('7')
++elif kind=='uname':print('Darwin' if args==['-s'] else 'arm64')
++'''
++PACK='''import json,os,sys
++from pathlib import Path
++args=sys.argv[1:]
++with open(os.environ['TEST_LOG'],'a') as f:f.write(json.dumps({'tool':Path(__file__).name,'argv':args,'cwd':os.getcwd(),'env':{k:os.environ.get(k) for k in ('ANDROID_HOME','ANDROID_NDK_HOME','JAVA_HOME','RUSTUP_TOOLCHAIN','LOOM_PORTABLE','TELEGRAM_ENGINE','CLIENT_NATIVE_LIBRARY','LOOM_ANDROID_HOST')}})+'\\n')
++def val(flag):return Path(args[args.index(flag)+1])
++if args and args[0]=='files':
++ val('--folder').mkdir(parents=True,exist_ok=True);val('--archive').write_bytes(b'controlled app archive')
++elif args and args[0]=='libraries':
++ p=val('--output');p.mkdir(parents=True,exist_ok=True);(p/'libTelegram.so').write_bytes(b'controlled library fixture')
++'''
++
++def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
++def png_size(path):
++    raw=path.read_bytes()
++    if len(raw)<100 or raw[:8]!=b'\x89PNG\r\n\x1a\n' or raw[12:16]!=b'IHDR':raise AssertionError('not a real resized PNG')
++    return struct.unpack('>II',raw[16:24])
++
++class HostBuildTests(unittest.TestCase):
++    def setUp(self):
++        if sys.platform!='linux':self.skipTest('These tests exercise the Linux host and emulate only Darwin command selection')
++        self.image=shutil.which('magick') or shutil.which('convert')
++        self.assertIsNotNone(self.image,'install ImageMagick for actual Linux icon resizing')
++        self.assertTrue(ICON.is_file(),'missing original project icon')
++        self.tmp=tempfile.TemporaryDirectory(prefix='telegram-android-host-');self.addCleanup(self.tmp.cleanup)
++        self.root=Path(self.tmp.name);self.home=self.root/'home';self.home.mkdir();self.bin=self.root/'tools';self.bin.mkdir()
++        self.app=self.root/'app';self.android=self.app/'packages/TelegramHost/Android';self.android.mkdir(parents=True)
++        shutil.copyfile(SCRIPT,self.android/'build.sh');(self.android/'res').mkdir();(self.android/'AndroidManifest.xml').write_text('<manifest/>')
++        self.loom=self.app/'packages/Loom/Devkit/android';(self.loom/'java/org/telegram/loom/android').mkdir(parents=True);(self.loom/'java/org/telegram/loom/android/LoomHostActivity.java').write_text('class LoomHostActivity {}')
++        self.host_lib=self.loom/'target/aarch64-linux-android/release';self.host_lib.mkdir(parents=True);(self.host_lib/'libloomhost.so').write_bytes(b'controlled host library')
++        self.products=self.root/'actual products';self.products.mkdir();(self.products/'libTelegram.so').write_bytes(b'controlled swift library')
++        self.engine=self.root/'staged engine';(self.engine/'native').mkdir(parents=True)
++        self.scratch=self.root/'scratch';self.log=self.root/'calls.jsonl';self.logo=self.app/'Telegram-Mac/Assets.xcassets/AppIcon.appiconset/Logo_512.png';self.logo.parent.mkdir(parents=True);shutil.copyfile(ICON,self.logo)
++        self.java=self.root/'selected jdk';(self.java/'bin').mkdir(parents=True)
++        self.command(self.java/'bin/javac');(self.bin/'javac').symlink_to(self.java/'bin/javac')
++        self.command(self.java/'bin/keytool')
++        for tool in ('swift','cargo'):self.command(self.bin/tool)
++        (self.app/'skins').mkdir();(self.app/'skins/pack.py').write_text(PACK);(self.android/'pack.py').write_text(PACK)
++        self.env={k:v for k,v in os.environ.items() if not k.startswith(('ANDROID_','SWIFT_','TEST_','TELEGRAM_','LOOM_','CARGO_','RUSTUP_')) and k not in ('JAVA_HOME','JOBS','SCRATCH','ENGINE','PRODUCTS','CONFIGURATION','SKIP_SWIFT','SAMPLE_ACCOUNT','XDG_CONFIG_HOME','PYTHON')}
++        self.env.update(HOME=str(self.home),PATH=str(self.bin)+os.pathsep+os.environ['PATH'],ENGINE=str(self.engine),SCRATCH=str(self.scratch),CONFIGURATION='release',TEST_LOG=str(self.log),TEST_PRODUCTS=str(self.products),TEST_IMAGE_TOOL=self.image)
++        self.sdk=self.home/'Android/Sdk';self.ndk=self.sdk/'ndk/30.0.16248370';self.runtime=self.home/'.swiftpm/swift-sdks'/VERSION
++        self.install_sdk(self.sdk,self.ndk,'linux-x86_64');self.install_ndk(self.ndk,'darwin-x86_64')
++        self.runtime.mkdir(parents=True);(self.runtime/'libswiftCore.so').write_bytes(b'controlled Swift SDK runtime')
++    def command(self,path):
++        path.parent.mkdir(parents=True,exist_ok=True);path.write_text(SCRIPT_TOOL);path.chmod(0o755)
++    def install_ndk(self,ndk,tag):
++        root=ndk/'toolchains/llvm/prebuilt'/tag;(root/'sysroot/usr/lib/aarch64-linux-android/28').mkdir(parents=True,exist_ok=True)
++        for tool in ('llvm-readelf','llvm-strip'):self.command(root/'bin'/tool)
++    def install_sdk(self,sdk,ndk,tag):
++        platform=sdk/'platforms/android-36/android.jar';platform.parent.mkdir(parents=True,exist_ok=True);platform.write_bytes(b'controlled SDK platform')
++        for name in ('d8','aapt2','zipalign','apksigner'):self.command(sdk/'build-tools/36.0.0'/name)
++        self.install_ndk(ndk,tag)
++    def run_build(self,**extra):
++        e=self.env|{k:str(v) for k,v in extra.items()};self.log.unlink(missing_ok=True)
++        done=subprocess.run(['bash',str(self.android/'build.sh')],cwd=self.app,env=e,capture_output=True,text=True,timeout=60)
++        calls=[json.loads(l) for l in self.log.read_text().splitlines()] if self.log.exists() else []
++        return done,calls
++    def assert_ok(self,done):self.assertEqual(done.returncode,0,done.stdout+'\n'+done.stderr)
++    def tool(self,calls,tool):return [r for r in calls if r['tool']==tool]
++    def icons(self):
++        self.assertEqual(png_size(self.logo),(512,512));self.assertEqual(sha(self.logo),sha(ICON))
++        for density,size in DENSITIES.items():self.assertEqual(png_size(self.scratch/'apk/icons'/('mipmap-'+density)/'icon.png'),(size,size))
++    def test_linux_defaults_actual_host_and_icon_resize(self):
++        done,calls=self.run_build();self.assert_ok(done);self.icons()
++        cargo=self.tool(calls,'cargo');self.assertEqual(len(cargo),2)
++        jobs=subprocess.check_output(['getconf','_NPROCESSORS_ONLN'],text=True).strip()
++        self.assertEqual(cargo[0]['argv'],['ndk','-t','arm64-v8a','--platform','28','build','--release','--lib','-j',jobs])
++        self.assertEqual(cargo[1]['argv'],['ndk','-t','arm64-v8a','--platform','28','build','--release','--locked','-p','loomhost','-j',jobs])
++        self.assertEqual(cargo[0]['cwd'],str(self.engine/'native'));self.assertEqual(cargo[1]['cwd'],str(self.loom))
++        sw=self.tool(calls,'swift');self.assertEqual(len(sw),2)
++        self.assertIn('swift-6.4.4-RELEASE_android',sw[0]['argv']);self.assertIn('aarch64-unknown-linux-android28',sw[0]['argv']);self.assertIn('release',sw[0]['argv']);self.assertEqual(sw[0]['argv'][-2:],['--jobs',jobs]);self.assertNotIn('-DSAMPLE_ACCOUNT',sw[0]['argv']);self.assertEqual(sw[1]['argv'][-1],'--show-bin-path')
++        self.assertEqual(sw[0]['env']['ANDROID_HOME'],str(self.sdk));self.assertEqual(sw[0]['env']['ANDROID_NDK_HOME'],str(self.ndk));self.assertEqual(sw[0]['env']['JAVA_HOME'],str(self.java));self.assertEqual(sw[0]['env']['CLIENT_NATIVE_LIBRARY'],str(self.engine/'native/target/aarch64-linux-android/release'))
++        libs=next(r for r in self.tool(calls,'pack.py') if r['argv'][0]=='libraries')['argv'];self.assertIn(str(self.ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf'),libs);self.assertIn(str(self.runtime),libs);self.assertNotIn(str(self.ndk/'toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-readelf'),libs)
++        self.assertEqual(len(self.tool(calls,'keytool')),1);sign,verify=self.tool(calls,'apksigner');self.assertEqual(sign['argv'][:5],['sign','--ks',str(self.scratch/'debug.jks'),'--ks-pass','pass:android']);self.assertEqual(verify['argv'],['verify',str(self.scratch/'TelegramAndroid.apk')]);self.assertFalse(self.tool(calls,'sips'))
++    def test_explicit_overrides_and_pack_only_preserve_existing_key(self):
++        sdk=self.root/'SDK override';ndk=self.root/'NDK override';runtime=self.root/'Swift runtime override';runtime.mkdir();(runtime/'libswiftCore.so').write_bytes(b'controlled library')
++        self.install_sdk(sdk,ndk,'linux-x86_64');self.scratch.mkdir();key=self.scratch/'debug.jks';key.write_bytes(b'existing controlled key')
++        done,calls=self.run_build(ANDROID_HOME=sdk,ANDROID_NDK_HOME=ndk,JAVA_HOME=self.java,SWIFT_RUNTIME=runtime,PRODUCTS=self.products,SKIP_SWIFT=1,JOBS=2);self.assert_ok(done);self.icons()
++        self.assertEqual(key.read_bytes(),b'existing controlled key');self.assertFalse(self.tool(calls,'keytool'));self.assertFalse(self.tool(calls,'swift'));self.assertFalse(self.tool(calls,'cargo'))
++        libs=next(r for r in self.tool(calls,'pack.py') if r['argv'][0]=='libraries')['argv'];self.assertIn(str(ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf'),libs);self.assertIn(str(runtime),libs)
++    def test_sdk_root_fallback_and_xdg_runtime(self):
++        sdk=self.root/'SDK root';ndk=sdk/'ndk/30.0.16248370';self.install_sdk(sdk,ndk,'linux-x86_64');xdg=self.root/'config';runtime=xdg/'swiftpm/swift-sdks'/VERSION;runtime.mkdir(parents=True);(runtime/'libswiftCore.so').write_bytes(b'controlled library')
++        done,calls=self.run_build(ANDROID_SDK_ROOT=sdk,XDG_CONFIG_HOME=xdg,JOBS=3);self.assert_ok(done)
++        sw=self.tool(calls,'swift')[0];self.assertEqual(sw['env']['ANDROID_HOME'],str(sdk));self.assertEqual(sw['argv'][-2:],['--jobs','3'])
++        libs=next(r for r in self.tool(calls,'pack.py') if r['argv'][0]=='libraries')['argv'];self.assertIn(str(runtime),libs)
++    def test_darwin_command_selection_preserves_sips_and_paths(self):
++        for tool in ('uname','sysctl','sips'):self.command(self.bin/tool)
++        sdk=self.home/'Library/Android/sdk';ndk=sdk/'ndk/30.0.16248370';self.install_sdk(sdk,ndk,'darwin-x86_64');runtime=self.home/'Library/org.swift.swiftpm/swift-sdks'/VERSION;runtime.mkdir(parents=True);(runtime/'libswiftCore.so').write_bytes(b'controlled library')
++        done,calls=self.run_build(JAVA_HOME=self.java);self.assert_ok(done);self.icons()
++        self.assertEqual(self.tool(calls,'swift')[0]['argv'][-2:],['--jobs','7']);self.assertEqual(self.tool(calls,'swift')[0]['env']['ANDROID_HOME'],str(sdk))
++        self.assertEqual([r['argv'][:2] for r in self.tool(calls,'sips')],[['-Z',str(n)] for n in DENSITIES.values()]);libs=next(r for r in self.tool(calls,'pack.py') if r['argv'][0]=='libraries')['argv'];self.assertIn(str(ndk/'toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-readelf'),libs);self.assertIn(str(runtime),libs)
++    def test_missing_native_host_ndk_stops_before_removing_previous_outputs(self):
++        shutil.rmtree(self.ndk/'toolchains/llvm/prebuilt/linux-x86_64');apk=self.scratch/'apk';apk.mkdir(parents=True);marker=apk/'previous';marker.write_text('leave me')
++        done,calls=self.run_build();self.assertNotEqual(done.returncode,0);self.assertIn('Install Android NDK r30 for linux-x86_64',done.stderr);self.assertEqual(marker.read_text(),'leave me');self.assertFalse(calls)
++    def test_missing_runtime_and_invalid_jobs_fail_before_packaging(self):
++        apk=self.scratch/'apk';apk.mkdir(parents=True);marker=apk/'previous';marker.write_text('leave me');(self.runtime/'libswiftCore.so').unlink()
++        done,calls=self.run_build();self.assertNotEqual(done.returncode,0);self.assertIn('matching Swift',done.stderr);self.assertFalse(calls);self.assertEqual(marker.read_text(),'leave me')
++        done,calls=self.run_build(JOBS=0);self.assertNotEqual(done.returncode,0);self.assertIn('JOBS must be a positive integer',done.stderr);self.assertFalse(calls);self.assertEqual(marker.read_text(),'leave me')
++
++if __name__=='__main__':unittest.main(verbosity=2)
