@@ -284,7 +284,7 @@ test "a row left empty by Return does not hold back a new checklist" {
     expect(count(state("pendingRewrite").tasks) == 2)
     expect(state("pendingRewrite").tasks[1].text == "Tickets")
     handle("rewriteFinished", args: [["title": "Trip", "tasks": ["Pack bags", "Buy tickets"]]])
-    expectCall("ui.done", args: [["title": "Trip", "titleEntities": [], "tasks": [["text": "Pack bags", "entities": [], "taskId": nil], ["text": "Buy tickets", "entities": [], "taskId": nil]], "othersCanComplete": true, "othersCanAdd": true]], count: 1)
+    expectCall("ui.publish", args: [["title": "Trip", "titleEntities": [], "tasks": [["text": "Pack bags", "entities": [], "taskId": nil], ["text": "Buy tickets", "entities": [], "taskId": nil]], "othersCanComplete": true, "othersCanAdd": true, send: true]], count: 1)
 }
 
 test "tasks added to a checklist are sent without the empty row below them" {
