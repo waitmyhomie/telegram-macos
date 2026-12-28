@@ -1,0 +1,68 @@
+name: Listen in the app
+on:
+  push:
+    branches: [music-ticks-perf]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: listen-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: before, ref: "6c21e3a5f92b78a7810a6c3037d3aac391931002" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ""
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ""
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-dev xvfb xauth imagemagick xdotool openbox dbus libglib2.0-bin bc mesa-vulkan-drivers libasound2-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang-18 lld-18 lld llvm-18 cmake ninja-build meson gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
+      - name: Fetch the app
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          git fetch -q --depth 1 origin ${{ github.sha }} && git checkout FETCH_HEAD -- .ci-app && mv .ci-app "$RUNNER_TEMP/ci-app"
+          git config --global url."https://github.com/".insteadOf "git@github.com:"; git submodule update --init --depth 1 -- packages/Loom
+          gh run download 52191478760 -R "$GITHUB_REPOSITORY" -n app-before -D /tmp && ls -la /tmp/iv.tar.gz
+      - name: Listen
+        timeout-minutes: 45
+        run: |
+          set +e +o pipefail
+          export CI_DIR="$RUNNER_TEMP/ci-app" WORK="$RUNNER_TEMP/listen"; mkdir -p $WORK/app $WORK/short $WORK/long; tar xf /tmp/iv.tar.gz -C $WORK/app
+          export LD_LIBRARY_PATH="$WORK/app:$WORK/app/lib:$LD_LIBRARY_PATH"
+          T=packages/Loom/Devkit/media/fixtures/tone.m4a
+          for x in "short/audio 12" "short/songb 12" "short/voicea 10" "short/voiceb 10" "long/audio 12" "long/songb 300"; do set -- $x; python3 $CI_DIR/longm4a.py $T $WORK/$1.m4a $2; done
+          for d in short long; do cp packages/MediaDecodeXPC/Tests/MediaDecodeSessionTests/media/tone.mp4 $WORK/$d/round.mp4; done
+          SEED=seed-short MEDIA=short bash $CI_DIR/run.sh seed-short seed; SEED=seed-long MEDIA=long bash $CI_DIR/run.sh seed-long seed
+          sudo apt-get install -y -q x11-utils
+          for m in songs rep1 rep2 voice vrate ctl vback walk load; do bash $CI_DIR/run.sh $m $m; done; bash $CI_DIR/run.sh load2 load
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'listen-${{ matrix.name }}', path: '${{ runner.temp }}/listen/out', retention-days: 14 }
