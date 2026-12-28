@@ -225,7 +225,7 @@ public class ShareContactObject: ShareObject, ShareDeliveryProviding {
             return context.engine.storedPeer(peerId) |> mapToSignal { peer in
                 let replyId = makeThreadReplySubject(peerId: peerId, threadId: resolvedThreadId, isMonoforum: peer?.isMonoForum ?? false)
                 let commentResult: Signal<ShareDeliveryPart?, NoError> = self.sendComment(comment, to: peerId, threadId: resolvedThreadId, stars: sendPaidMessageStars[peerId], replyTo: replyId).map { shareEnqueuePart($0, expectedCount: commentCount(comment)) |> map(Optional.some) } ?? .single(nil)
-                let contactResult = shareEnqueuePart(Sender.enqueue(messages: [makeEnqueueMessage(text: "", attributes: attributes, media: media, threadId: resolvedThreadId, replyTo: replyId)], context: context, peerId: peerId))
+                let contactResult = shareEnqueuePart(Sender.enqueue(messages: [.message(text: "", attributes: attributes, inlineStickers: [:], mediaReference: .standalone(media: media), threadId: resolvedThreadId, replyToMessageId: replyId, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])], context: context, peerId: peerId))
                 return combineLatest(commentResult, contactResult) |> take(1) |> map { ShareRecipientDelivery(peerId: peerId, comment: $0, content: $1) }
             }
         }
