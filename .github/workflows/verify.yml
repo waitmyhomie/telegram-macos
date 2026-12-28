@@ -1,0 +1,73 @@
+name: Verify packages
+on:
+  push:
+    branches: [phone-check]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: verify-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  screens:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env: { NEW: "19283329cc79ebf9f3b88607e4eeb516a1f63ec4" }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 19283329cc79ebf9f3b88607e4eeb516a1f63ec4
+          fetch-depth: 2
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang-18 lld-18 lld llvm-18 cmake ninja-build meson gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          exit 0
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine
+      - name: More sources
+        run: git submodule update --init --depth 1 -- third-party/widget-sandbox third-party/twidget submodules/libprisma submodules/tlottie
+      - uses: actions/download-artifact@v4
+        with: { name: desktop, path: /tmp/prog, run-id: "52229725931", github-token: "${{ github.token }}" }
+      - name: Desktop program
+        run: |
+          sudo apt-get install -y -q xvfb xauth libcurl4-openssl-dev libwebkit2gtk-4.1-dev mesa-vulkan-drivers fonts-noto-color-emoji > /dev/null
+          tar xzf /tmp/prog/desk.tgz -C /tmp/prog; B=$(find /tmp/prog -name LoomDesktop -type f | head -1); echo "FACT program $B"; echo "B=$B" >> "$GITHUB_ENV"
+      - name: Tests of the sign-in screens
+        run: |
+          set +e +o pipefail
+          cargo fetch --locked --manifest-path rust/app/Cargo.toml
+          D=packages/AuthUI/Sources/AuthUI/Loom; bad=0; RES=packages/LoomTelegram/Sources/LoomTelegram/Resources; T=/tmp/desk
+          mkdir $T && LOOM_SKIN_SOURCE=$PWD/skins/tdesktop LOOM_SKIN_STRICT=1 tools/loom/loom export-profile $T --prelude-telegram > prof.log 2>&1; echo "FACT profile exit=$? $(ls $T | tr '\n' ' ')"
+          cp $RES/TelegramLibraries.json $T/; cp -r $RES/modules $T/modules
+          one(){ P=$1; shift; xvfb-run -a "$B" --test $D --prelude $P/prelude.loom --strings Telegram-Mac/en.lproj/Localizable.strings "$@" > one.log 2>&1; r=$?; echo "FACT $n exit=$r $(tail -2 one.log | tr '\n' ' ' | cut -c1-300)"; [ $r = 0 ] || grep -aiE "fail|error|test.loom:" one.log | cut -c1-300 | head -25 | sed 's/^/FACT    /'; return $r; }
+          I=""; [ -f $T/icons.lvt ] && I="--icons $T/icons.lvt"
+          n=builtin; one $RES || bad=1
+          n="tdesktop, icons"; [ -z "$I" ] || one $T $I
+          n=tdesktop; one $T || bad=1
+          for f in auth.phone.loom auth.root.loom; do git show HEAD~1:$D/$f > $D/$f; done
+          n="old documents, new tests"; one $RES && bad=1
+          git checkout -q HEAD~1 -- $D; n="plain loom"; one $RES
+          exit $bad
