@@ -1,0 +1,28 @@
+name: Linters
+on:
+  push:
+    branches: [long-comment-lint]
+permissions:
+  contents: read
+jobs:
+  lint:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: after, ref: "f0e816eee8cc150bd69756b8ed84fe8f60b74b1b" }
+          - { name: before, ref: "82c3c187a8e5b015c5024cbf4657cbb4c8f2184c" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, ref: '${{ matrix.ref }}', fetch-depth: 2 }
+      - run: |
+          set +e
+          git fetch -q --depth 1 origin 82c3c187a8e5b015c5024cbf4657cbb4c8f2184c
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update -q --init --depth 1 -- packages/Loom tools/agent-harness
+          one() { python3 -B tools/$@ --ci > /tmp/$1.log 2>&1; echo "exit $?" >> /tmp/$1.log; }
+          for l in lint-portable lint-platform lint-libraries lint-platform-gates lint-postbox lint-skin-branches lint-skin-coverage lint-screen-registrations lint-deps; do one $l & done; one lint-swift-size & one lint-native-ui --base 82c3c187a8e5b015c5024cbf4657cbb4c8f2184c & wait
+          grep -H '^exit' /tmp/lint-*.log | sed 's/^/FACT E /'
+          grep -v '^    ' /tmp/lint-deps.log | sed 's/^/FACT /'; head -12 /tmp/lint-swift-size.log | cut -c1-200 | sed 's/^/FACT S /'
