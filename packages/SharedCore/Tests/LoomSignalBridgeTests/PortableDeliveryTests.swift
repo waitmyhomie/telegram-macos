@@ -238,24 +238,24 @@ final class PortableDeliveryTests: XCTestCase {
         input.paste("picked")
         XCTAssertEqual(host.files, [files, files])
         XCTAssertEqual(editor.string, "picked")
-        host.acceptsPastedImages = false
-        XCTAssertNil(pasteCommand())
-        board.write([(.png, Data([1]))])
-        XCTAssertNil(pasteCommand())
-        host.acceptsPastedImages = true
-        XCTAssertNotNil(pasteCommand())
-        host.acceptsPastedImages = false
-        board.write([(.html, Data("<b>Lunch today</b>".utf8))])
+        for (accepts, type, isOffered) in [(false, nil, false), (false, .png, false), (true, .png, true), (false, .html, true)] as [(Bool, PlatformPasteboardType?, Bool)] {
+            host.acceptsPastedImages = accepts
+            if let type { board.write([(type, Data("<b>Lunch today</b>".utf8))]) }
+            XCTAssertEqual(pasteCommand() != nil, isOffered)
+        }
         XCTAssertFalse(board.hasString)
-        XCTAssertNotNil(pasteCommand())
         board.copy("plain")
-        try XCTUnwrap(pasteCommand()).perform()
-        XCTAssertEqual(editor.string, "pickedplain")
+        for (command, takes, asked, text) in [("paste:", true, 1, "picked"), ("pasteAsPlainText:", true, 0, "pickedplain"), ("paste:", false, 1, "pickedplainplain")] {
+            var questions = 0
+            window.pastehandler = { questions += 1; return takes }
+            if takes { XCTAssertTrue(input.performCommand(command)) } else { try XCTUnwrap(pasteCommand()).perform() }
+            XCTAssertEqual(["\(questions)", editor.string], ["\(asked)", text])
+        }
         editor.isEditable = false
         XCTAssertNil(pasteCommand())
         _ = input.performCommand("paste:")
         input.paste("blocked")
-        XCTAssertEqual(editor.string, "pickedplain")
+        XCTAssertEqual(editor.string, "pickedplainplain")
     }
 
     func testARightClickKeepsTheSelectionUnderTheMouse() {

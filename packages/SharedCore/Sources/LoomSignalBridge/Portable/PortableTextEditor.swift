@@ -108,7 +108,7 @@ final class PortableTextEditor: HostedTextEditor, PlatformTextEditor {
         editor.commandHandler = { [weak self] name, native in
             guard let self, let host else { return false }
             guard name == "paste:" || name == "pasteAsPlainText:" else { return routeCommand(name, native: native) }
-            guard editor.isEditable else { return true }
+            guard name != "paste:" || (view.window as? PortableWindow)?.pastehandler?() != true, editor.isEditable else { return true }
             host.pasteSelection {
                 let board = Platform.current.pasteboard
                 if host.readEditorSelection(from: board) != true, let text = board.string(forType: .string) { self.editor.paste(text) }
