@@ -1,0 +1,33 @@
+name: Parsers
+on:
+  push:
+    branches: [music-ticks-parsers]
+permissions:
+  contents: read
+jobs:
+  standalone:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+        ref: ["f1edbcb757e82bdd71d6e377e07c1c04965afaa7", "fcbf50cfbc1130bd0380031149c8b1a472a35c8d"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true && git config --global url."https://github.com/".insteadOf "git@github.com:"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, ref: '${{ matrix.ref }}' }
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ${{ runner.os == 'Windows' && 'OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1' || '' }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev
+      - run: |
+          S="GIFTimingTests VideoTrimCoreTests MediaPlaybackControlsTests AudioFeatureExtractionTests WallpaperCacheCoreTests"
+          git submodule update --init --depth 1 -- $(python tools/test-linux-parsers --submodules $S | tr -d '\r') packages/Loom
+          python tools/test-linux-parsers $S 2>&1 | tail -80 | sed 's/^/FACT /'; exit ${PIPESTATUS[0]}
