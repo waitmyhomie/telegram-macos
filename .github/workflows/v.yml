@@ -1,7 +1,7 @@
 name: Verify packages
 on:
   push:
-    branches: [menu-keys-check4]
+    branches: [menu-keys-check5]
 env:
   CARGO_BUILD_JOBS: "4"
 permissions:
@@ -107,18 +107,18 @@ jobs:
           else F=""; fi
           if [ "${{ matrix.package }}" != TelegramHost ]; then :
           elif [ "$RUNNER_OS" = Windows ]; then
-            F="$F -Xlinker /force:multiple -Xlinker $(cygpath -m "$LOOM_HOST_LIBRARY/loom_gpui.dll.lib")"
+            F="$F -Xlinker /force:multiple"; ls "$LOOM_HOST_LIBRARY" | grep -i loom_gpui | sed "s/^/FACT host /"; [ -f "$LOOM_HOST_LIBRARY/loom_gpui.lib" ] || cp "$LOOM_HOST_LIBRARY/loom_gpui.dll.lib" "$LOOM_HOST_LIBRARY/loom_gpui.lib"
             cygpath -w "$LOOM_HOST_LIBRARY" >> "$GITHUB_PATH"
             export PATH="$(cygpath -u "$LOOM_HOST_LIBRARY"):$(cygpath -u "$CALLS/lib"):$PATH"
             echo "LOOM_HOST_LIBRARY=$(cygpath -m "$LOOM_HOST_LIBRARY")" >> "$GITHUB_ENV"
           else F="$F -Xlinker $CALLS/lib/libdecoders.so"; fi
           echo "F=$F" >> "$GITHUB_ENV"
-          for n in 1 2 3; do
+          for n in 1 2 3 4 5; do
             swift build --build-tests --package-path packages/${{ matrix.package }} --scratch-path .build/p $F > build.log 2>&1; r=$?
-            sed 's/\x1b\[[0-9;]*m//g' build.log | grep -aE "error:|undefined|cannot find|Build complete" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            sed 's/\x1b\[[0-9;]*m//g' build.log | grep -aE "error:|undefined symbol|lld-link|Build complete" | grep -v "SwiftCompile normal\|warning:" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
             [ $r = 0 ] && break
             grep -aqE "\.swift:[0-9]+:[0-9]+: (.\[[0-9;]*m)*error" build.log && break
-            x=$(find .build/p -name loom-plans.exe | head -1); [ -n "$x" ] && { "$x" > x.log 2>&1; echo "FACT plans exit=$? $(head -c 300 x.log)"; }
+            x=$(find .build/p -name loom-plans.exe | head -1); [ -n "$x" ] && { "$x" > x.log 2>&1; echo "FACT plans exit=$? $(head -c 300 x.log)"; llvm-readobj --coff-imports "$x" | grep -E "^ *Name:" | sort -u | tr -d "\r" | tr "\n" " " | sed "s/^/FACT needs /"; echo; }
             tail -12 build.log | cut -c1-300 | sed "s/^/FACT tail /"
           done
           exit $r
