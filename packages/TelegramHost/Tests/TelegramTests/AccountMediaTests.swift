@@ -470,6 +470,38 @@ final class AccountMediaTests: XCTestCase {
         XCTAssertEqual(sent.content.messageIds.count, 3)
     }
 
+    func testEveryPartArrivesOnce() throws {
+        StartChat.install(StartChatWindows.make())
+        let context = showAccount(), text = (1 ... 400).map { "Note \($0): the sample was cleaned." }.joined(separator: " "), comment = ChatTextInputState(inputText: text)
+        func bare(_ value: String) -> String { value.filter { !$0.isWhitespace } }
+        func queuedTexts(_ peer: EnginePeer.Id) -> [String] {
+            Self.outcome(Self.account.postbox.transaction { transaction -> [String] in
+                var found: [String] = []
+                transaction.withAllMessages(peerId: peer, namespace: Namespaces.Message.Local) { if $0.text.contains("the sample was cleaned") { found.append($0.text) }; return true }
+                return found
+            }).value ?? []
+        }
+        let source = try XCTUnwrap(Self.outcome(Self.account.postbox.transaction { $0.getMessage(EngineMessage.Id(peerId: Self.friend, namespace: Namespaces.Message.Cloud, id: 2)) }).value ?? nil)
+        let peers = try XCTUnwrap(Self.outcome(Self.account.postbox.transaction { transaction in transaction.chatListGetAllPeerIds().compactMap(transaction.getPeer) }).value)
+        for share in [ShareMessageObject(context, source), ShareLinkObject(context, link: "https://t.me/sample")] as [ShareDeliveryObject] {
+            for peer in peers where !peer.isSecretChat {
+                let before = queuedTexts(peer.id).count
+                let sent = try XCTUnwrap(Self.outcome(share.performWithResults(to: [peer.id], threadId: nil, comment: comment, sendPaidMessageStars: [:], analyticsContext: nil)).value?.first)
+                let part = share is ShareLinkObject ? sent.content : try XCTUnwrap(sent.comment), after = queuedTexts(peer.id).count - before
+                print("PARTS \(type(of: share)) \(peer.debugDisplayTitle) allowed=\(peer.canSendMessage()) status=\(part.status) expected=\(part.expectedCount) ids=\(part.messageIds.count) stored=\(after)")
+                XCTAssertEqual(Set(part.messageIds).count, part.messageIds.count)
+                if share is ShareMessageObject, !peer.canSendMessage() {
+                    XCTAssertEqual(part.status, .rejected); XCTAssertGreaterThan(part.expectedCount, 1); XCTAssertEqual(after, 0)
+                } else if peer.canSendMessage() {
+                    let texts = try part.messageIds.map { id in try XCTUnwrap(Self.outcome(Self.account.postbox.transaction { $0.getMessage(id) }).value ?? nil).text }
+                    XCTAssertTrue(texts.allSatisfy { $0.utf16.count <= 4096 })
+                    XCTAssertEqual(bare(texts.joined()), bare((share is ShareLinkObject ? "https://t.me/sample" : "") + text))
+                    XCTAssertEqual(part.status, .accepted)
+                }
+            }
+        }
+    }
+
     func testPicturesSentAsFilesGetTheirPreview() throws {
         try needs("ImageDecodeService")
         for (name, type, picture, size) in [("sea.jpg", "image/jpeg", Self.photo, CGSize(width: 64, height: 36)), ("wave.gif", "image/gif", Self.gif, CGSize(width: 6, height: 3))] {
