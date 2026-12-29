@@ -6,6 +6,7 @@ import LoomTelegram
 import LoomUI
 import PlatformServices
 import TelegramContext
+import TelegramContext
 import XCTest
 @testable import FeatureScreensUI
 

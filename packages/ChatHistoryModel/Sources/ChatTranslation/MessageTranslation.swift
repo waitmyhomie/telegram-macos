@@ -1,4 +1,9 @@
+import Postbox
 import TelegramCore
+
+public extension Message {
+    var audioTranscription: AudioTranscriptionMessageAttribute? { attributes.lazy.compactMap { $0 as? AudioTranscriptionMessageAttribute }.first }
+}
 
 public extension Array where Element == EngineMessage.Attribute {
     var summarizeAttribute: SummarizationMessageAttribute? { self.lazy.compactMap { $0 as? SummarizationMessageAttribute }.first }
