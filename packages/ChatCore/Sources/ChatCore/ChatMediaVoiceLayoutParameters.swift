@@ -18,7 +18,7 @@ public func canTranscribeMessage(_ source: EngineMessage, context: any AccountCo
     let message = source._asMessage()
     guard message.id.namespace == Namespaces.Message.Cloud,
           message.id.peerId.namespace != Namespaces.Peer.SecretChat,
-          message.autoclearTimeout == nil, message.voiceOrRoundVideoCaption == nil,
+          message.autoclearTimeout == nil,
           let file = message.media.first as? TelegramMediaFile else { return false }
     if context.isPremium || (file.isVoice && message.audioTranscription != nil) {
         return true
