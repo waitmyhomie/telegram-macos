@@ -1,0 +1,32 @@
+name: Look
+on:
+  push:
+    branches: [walk-background]
+permissions: { contents: read, actions: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: # JOBS
+          - { name: before, run: "52398215906" }
+          - { name: after, run: "52398215906" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, sparse-checkout: check }
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with: { swift-version: swift-6.4.4-release, swift-build: 6.4.4-RELEASE }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-0 xvfb xauth imagemagick libasound2t64 libfontconfig1 libfreetype6 libwayland-client0 libx11-xcb1 libxkbcommon-x11-0 libpulse0 libpipewire-0.3-0 libgbm1 libdrm2 libegl1 libgl1 libxcomposite1 libxdamage1 libxrandr2 libxtst6 mesa-vulkan-drivers
+      - name: Look
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set +e +o pipefail
+          gh run download ${{ matrix.run }} -R "$GITHUB_REPOSITORY" -n app-${{ matrix.name }} -D /tmp/iv
+          mkdir -p look/app look/media && cd look && tar xf /tmp/iv/iv.tar.gz -C app && convert -size 1200x800 gradient:'#3b82f6-#f97316' media/photo.jpg
+          export LD_LIBRARY_PATH="$PWD/app:$PWD/app/lib:$LD_LIBRARY_PATH"
+          python3 ../check/look-theme.py app/Telegram; exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'shots-${{ matrix.name }}', path: look/shots }
