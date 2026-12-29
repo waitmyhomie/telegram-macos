@@ -109,6 +109,15 @@ final class StartChatWindowsTests: XCTestCase {
         window.close()
         XCTAssertFalse(presenter.shown.contains { $0 === window })
         XCTAssertNil(app.chats.context(peerId: Self.friend, accountId: id))
+
+        let viewer = try XCTUnwrap(Hosts.current.galleryWindow(CGRect(x: 0, y: 0, width: 300, height: 200), title: "", on: nil) as? PortableWindow), quit = AppQuit.asking
+        var pressed: [String] = []
+        (viewer.closeInterceptor, AppQuit.asking) = ({ pressed.append("close"); return true }, { _ in pressed.append("quit") })
+        viewer.makeKeyAndOrderFront(nil)
+        for key in [KeyboardKey.W, .Q] { sendKeyPress(key, .meta, in: viewer) }
+        (viewer.closeInterceptor, AppQuit.asking) = (nil, quit)
+        viewer.close()
+        XCTAssertEqual(pressed, ["close", "quit"], "the keys of the menu bar work in the media viewer too")
     }
 
     private func checkTheLock(of shared: StartShared, over windows: [PortableWindow], titled window: PortableWindow) throws {
