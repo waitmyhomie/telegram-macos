@@ -1,7 +1,7 @@
 name: Verify packages
 on:
   push:
-    branches: [two-apps]
+    branches: [search-click-app]
 permissions:
   contents: read
   actions: read
@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: pin, ref: "a31744904fc6b9af387526d62b278e333e29231b", ios: "8db26a48fea62d9f5cff6fd73783f1e74fdf487c", loom: "" }
-          - { name: tip, ref: "a31744904fc6b9af387526d62b278e333e29231b", ios: "8db26a48fea62d9f5cff6fd73783f1e74fdf487c", loom: "b37bb1685e53b2c1e482179d71f7aa421504280e" }
+          - { name: search, ref: "a31744904fc6b9af387526d62b278e333e29231b", ios: "8db26a48fea62d9f5cff6fd73783f1e74fdf487c", loom: "a10017dbe8bd541e28fcd71993f3f05888435adf" }
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     defaults:
@@ -74,7 +73,7 @@ jobs:
       - name: The engine under test
         run: |
           cd packages/Loom
-          if [ -n "${{ matrix.loom }}" ]; then git fetch -q --depth 1 https://github.com/TelegramMessenger/Loom.git ${{ matrix.loom }} && git checkout -q FETCH_HEAD; fi
+          if [ -n "${{ matrix.loom }}" ]; then git fetch -q --depth 1 https://github.com/waitmyhomie/Loom.git ${{ matrix.loom }} && git checkout -q FETCH_HEAD; fi
           python3 - <<'PATCH'
           import pathlib
           p=pathlib.Path('Sources/LoomUI/Portable/PageHosting.swift'); t=p.read_text()
@@ -139,3 +138,99 @@ jobs:
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with: { name: 'app-${{ matrix.name }}', path: /tmp/iv.tar.gz }
+  windows:
+    runs-on: windows-2025
+    env:
+      GIT_CONFIG_COUNT: 3
+      GIT_CONFIG_KEY_0: core.longpaths
+      GIT_CONFIG_VALUE_0: true
+      GIT_CONFIG_KEY_1: url.https://github.com/.insteadOf
+      GIT_CONFIG_VALUE_1: "git@github.com:"
+      GIT_CONFIG_KEY_2: core.symlinks
+      GIT_CONFIG_VALUE_2: true
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 240
+    steps:
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1
+      - name: Sources
+        run: |
+          git init -q /d/t && cd /d/t && git fetch -q --depth 1 https://github.com/TelegramMessenger/telegram-macos.git a31744904fc6b9af387526d62b278e333e29231b && git checkout -q FETCH_HEAD
+          git config submodule.submodules/tg_owt.url https://github.com/macosswift/tg_owt.git
+          git config submodule.submodules/tgcalls.url https://github.com/TelegramMessenger/tgcalls.git
+          git submodule update --init --depth 1 -- packages/Loom submodules/tg_owt submodules/tgcalls submodules/tlottie submodules/tinyasr third-party/widget-sandbox third-party/twidget submodules/libprisma
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios checkout -q 8db26a48fea62d9f5cff6fd73783f1e74fdf487c
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine third-party/td/td
+          choco install -y --no-progress nasm make > /dev/null; python -m pip install -q meson ninja
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          git log -1 --format='FACT built from %H'
+          cd packages/Loom
+          git fetch -q --depth 1 https://github.com/waitmyhomie/Loom.git a10017dbe8bd541e28fcd71993f3f05888435adf && git checkout -q FETCH_HEAD
+          python - <<'PATCH'
+          import pathlib
+          p=pathlib.Path('Sources/LoomUI/Portable/PageHosting.swift'); t=p.read_text()
+          a='let mounted = pageSlots.mounts[id]?.element ?? runtime.projectedElement(instance: id)'
+          if a in t: p.write_text(t.replace(a,'let mounted = hostsControl(id) ? pageSlots.mounts[id]?.element : runtime.projectedElement(instance: id)'))
+          q=pathlib.Path('Sources/LoomUI/Portable/PortableHostedLayers.swift'); t=q.read_text(); v=pathlib.Path('Sources/LoomUI/Portable/PortableLoomView.swift').read_text()
+          d='    var pacesHostedStartsWhileScrolling: Bool {'
+          if 'prioritizesScrollFrames' not in t+v:
+              assert t.count(d)==1
+              q.write_text(t.replace(d,'    var prioritizesScrollFrames: Bool { get { false } set {} }\n'+d))
+          PATCH
+          git log -1 --format="FACT %H"; git diff | sed 's/^/FACT /'
+      - name: Engine
+        run: |
+          cd /d/t
+          if ! command -v swift; then
+            S="$(cygpath "$LOCALAPPDATA")/Programs/Swift"
+            for d in "$S"/Toolchains/*/usr/bin "$S"/Runtimes/*/usr/bin; do ls -d "$d"; export PATH="$d:$PATH"; cygpath -w "$d" >> "$GITHUB_PATH"; done
+          fi
+          swift --version
+          python -B tools/engine/stage.py D:/e
+          test -f /d/e/Package.swift
+          rm -rf /d/e/cache/lean-*
+          for f in $(type -ap ccache sccache | sort -u); do mv "$f" "$f.aside" || mv "$f.exe" "$f.exe.aside"; done
+      - name: Calls
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cd /d/t
+          C=core-xprojects/calls/build/x64
+          mkdir -p "$C/lib"
+          gh run download 51992690919 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"
+          gh run download 51941423495 -R "$GITHUB_REPOSITORY" -n calls-linux -D /d/ivcalls
+          cp -r /d/ivcalls/include "$C/include"
+          test -f "$C/include/third_party/opus/src/include/opus.h"
+          (cd "$C/lib" && python -c 'from pathlib import Path; import hashlib; files = sorted(Path(".").iterdir()); assert all(f.is_file() and f.stat().st_size for f in files); Path("../SHA256SUMS").write_text("".join(hashlib.sha256(f.read_bytes()).hexdigest()+"  "+f.name+chr(10) for f in files))')
+          python -c 'import sys; sys.path.insert(0,"packages/TelegramHost"); import build; assert build.calls_ready()'
+      - name: App
+        run: |
+          set +e +o pipefail
+          cd /d/t
+          for n in 1; do
+            python -B packages/TelegramHost/build.py --engine D:/e --scratch D:/b > /d/app.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' /d/app.log | grep -aE "error: |fatal|Build complete|too long" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            sed 's/\x1b\[[0-9;]*m//g' /d/app.log | grep -aE -A12 "error: (Libtool|Ld) |lld-link|llvm-lib|LLVM ERROR|undefined symbol" | grep -v "SwiftCompile normal" | cut -c1-500 | head -40 | sed "s/^/FACT why /"
+            grep -aE "Assertion|While " /d/app.log | cut -c1-400 | sort -u | head -10 | sed "s/^/FACT crash /"; tail -12 /d/app.log | cut -c1-300 | sed "s/^/FACT tail /"
+          done
+          exit $r
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: log-windows, path: 'D:/app.log' }
+      - name: Pack
+        run: |
+          set +e +o pipefail
+          p=$(cygpath -u "$(tail -1 /d/app.log | tr -d '\r')"); o=$(dirname "$p"); mkdir -p /d/app
+          (cd "$o"; tar cf - --exclude='*.pdb' --exclude='*.lib' --exclude='*.exp' --exclude='*.swiftmodule' --exclude='*.o' --exclude='*.obj' --exclude='*.a' .) | tar xf - -C /d/app
+          cp "$(dirname "$(which swiftCore.dll)")"/*.dll /d/app/; for f in msvcp140 vcruntime140 vcruntime140_1; do cp /c/Windows/System32/$f.dll /d/app/; done
+          cp /d/t/core-xprojects/calls/build/x64/lib/*.dll /d/app/
+          du -sh /d/app | sed 's/^/FACT /'; ls /d/app | head -80 | tr '\n' ' ' | sed 's/^/FACT /'; [ -f /d/app/Telegram.exe ]
+      - uses: actions/upload-artifact@v4
+        with: { name: app-search-windows, path: 'D:/app' }
