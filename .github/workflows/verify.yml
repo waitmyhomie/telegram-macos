@@ -58,6 +58,9 @@ jobs:
           C=core-xprojects/calls/build/x64
           mkdir -p "$C/lib"
           gh run download 51821527035 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"
+          gh run download 51941423495 -R "$GITHUB_REPOSITORY" -n calls-linux -D /d/ivcalls
+          cp -r /d/ivcalls/include "$C/include"
+          test -f "$C/include/third_party/opus/src/include/opus.h"
           (cd "$C/lib" && python -c 'from pathlib import Path; import hashlib; files = sorted(Path(".").iterdir()); assert all(f.is_file() and f.stat().st_size for f in files); Path("../SHA256SUMS").write_text("".join(hashlib.sha256(f.read_bytes()).hexdigest()+"  "+f.name+chr(10) for f in files))')
           python -c 'import sys; sys.path.insert(0,"packages/TelegramHost"); import build; assert build.calls_ready()'
       - name: App
