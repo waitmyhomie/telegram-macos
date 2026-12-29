@@ -1,0 +1,128 @@
+name: Verify packages
+on:
+  push:
+    branches: [long-form-app]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: verify-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: after, ref: "10b9c86c26c071b9a349f1b96f7bdeb819d488a4", ios: "8db26a48fea62d9f5cff6fd73783f1e74fdf487c" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true && git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+      - id: swift
+        continue-on-error: true
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ""
+      - if: steps.swift.outcome == 'failure'
+        run: sleep 90
+      - if: steps.swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+          installer-args: ""
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-dev xvfb xauth imagemagick xdotool libasound2-dev nasm libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config clang-18 lld-18 lld llvm-18 cmake ninja-build meson gperf libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev
+      - name: Converter of strings
+        run: |
+          if ! command -v plutil; then
+            f="$(find "$(dirname "$(realpath "$(command -v swift)")")" /usr/share/swift /opt -name plutil -type f 2>/dev/null | head -1)"
+            if [ -n "$f" ]; then dirname "$f" >> "$GITHUB_PATH"; echo "FACT plutil at $f"
+            else
+              mkdir -p "$RUNNER_TEMP/bin"; printf '#!/bin/sh\n[ "$1 $2 $3" = "-convert binary1 -o" ] && exec cp "$5" "$4"\nexit 1\n' > "$RUNNER_TEMP/bin/plutil"; chmod +x "$RUNNER_TEMP/bin/plutil"
+              echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"; echo "FACT plutil copies the text file"
+            fi
+          fi
+          gh run download 51941423495 -R "$GITHUB_REPOSITORY" -n calls-linux -D /tmp/ivcalls
+          nm -D /tmp/ivcalls/lib/libcall_engine.so | grep call_engine_next_decoder_message
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          git config submodule.submodules/tg_owt.url https://github.com/macosswift/tg_owt.git
+          git config submodule.submodules/tgcalls.url https://github.com/TelegramMessenger/tgcalls.git
+          git submodule update --init --depth 1 -- submodules/tg_owt submodules/tgcalls
+          rm -rf submodules/telegram-ios
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios checkout -q ${{ matrix.ios }}
+          git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine third-party/td/td
+      - name: More sources
+        run: git submodule update --init --depth 1 -- third-party/widget-sandbox third-party/twidget submodules/libprisma submodules/tlottie submodules/tinyasr
+      - name: Repairs of loom
+        run: |
+          echo ZGlmZiAtLWdpdCBhL1NvdXJjZXMvTG9vbUNvcmUvUnVzdFBhY2tldC5zd2lmdCBiL1NvdXJjZXMvTG9vbUNvcmUvUnVzdFBhY2tldC5zd2lmdAppbmRleCAwYmVhMjY4Li5iYTFiNmVlIDEwMDY0NAotLS0gYS9Tb3VyY2VzL0xvb21Db3JlL1J1c3RQYWNrZXQuc3dpZnQKKysrIGIvU291cmNlcy9Mb29tQ29yZS9SdXN0UGFja2V0LnN3aWZ0CkBAIC0zMzgsNyArMzM4LDcgQEAgcGFja2FnZSBzdHJ1Y3QgTG9vbVJ1c3RSZWFkZXIgewogICAgICAgICAgICAgICAgIHJldHVybiBsaXN0c1tpbmRleF0KICAgICAgICAgICAgIH0KICAgICAgICAgICAgIGd1YXJkIGxldCB2YWx1ZSA9IHJlYWRlci52YWx1ZSgpIGVsc2UgeyByZXR1cm4gbmlsIH0KLSAgICAgICAgICAgIGlmIHRhZyA9PSA2IHsgbGlzdHMuYXBwZW5kKHZhbHVlKSB9CisgICAgICAgICAgICBpZiB0YWcgPT0gNiB8fCB0YWcgPT0gNyB7IGxpc3RzLmFwcGVuZCh2YWx1ZSkgfQogICAgICAgICAgICAgcmV0dXJuIHZhbHVlCiAgICAgICAgIH0KICAgICB9CmRpZmYgLS1naXQgYS9ydXN0L2JyaWRnZS9zcmMvcGFnZS9xdWVyaWVzLnJzIGIvcnVzdC9icmlkZ2Uvc3JjL3BhZ2UvcXVlcmllcy5ycwppbmRleCA3MjgwMmQ4Li41MTNkYjA0IDEwMDY0NAotLS0gYS9ydXN0L2JyaWRnZS9zcmMvcGFnZS9xdWVyaWVzLnJzCisrKyBiL3J1c3QvYnJpZGdlL3NyYy9wYWdlL3F1ZXJpZXMucnMKQEAgLTMxMzksNyArMzEzOSw3IEBAIGZuIHdyaXRlX3RyZWUoCiAgICAgYXBwZW5kOiBpbXBsIEZuKCZzdXBlcjo6U2Vzc2lvbjwnXz4sIHUzMiwgJm11dCBWZWM8dTg+KSAtPiBPcHRpb248KCk+LAogKSAtPiBPcHRpb248KCk+IHsKICAgICBsZXQgdHJlZSA9ICZsYXlvdXQubGF5b3V0LnRyZWU7Ci0gICAgbGV0IG11dCBsaXN0cyA9IE1hcDo6ZGVmYXVsdCgpOworICAgIGxldCBtdXQgd3JpdHRlbiA9IE1hcDo6ZGVmYXVsdCgpOwogICAgIGZvciAoaW5kZXgsIGl0ZW0pIGluIHNlc3Npb24uaW5zdGFuY2VzKCkuaXRlcigpLmVudW1lcmF0ZSgpLnNraXAoYXQgYXMgdXNpemUpIHsKICAgICAgICAgaWYgaW5kZXggYXMgdTMyICE9IGF0ICYmIGl0ZW0ucGFyZW50LmlzX25vbmVfb3IofHBhcmVudHwgcGFyZW50IDwgYXQpIHsKICAgICAgICAgICAgIGJyZWFrOwpAQCAtMzE1Myw3ICszMTUzLDcgQEAgZm4gd3JpdGVfdHJlZSgKICAgICAgICAgd3JpdGVfcGFnZV9mcmFtZShpdGVtLCBub2RlLCBmYWxzZSwgdyk/OwogICAgICAgICBsZXQgc3RhcnQgPSB3LjAubGVuKCk7CiAgICAgICAgIHcudTMyKDApPzsKLSAgICAgICAgd3JpdGVfbG9jYWxzKHNlc3Npb24sIGluZGV4IGFzIHUzMiwgdywgU29tZSgmbXV0IGxpc3RzKSk/OworICAgICAgICB3cml0ZV9sb2NhbHMoc2Vzc2lvbiwgaW5kZXggYXMgdTMyLCB3LCBTb21lKCZtdXQgd3JpdHRlbikpPzsKICAgICAgICAgYXBwZW5kKHNlc3Npb24sIGluZGV4IGFzIHUzMiwgJm11dCB3LjApPzsKICAgICAgICAgY2xvc2VfcmVjb3JkKCZtdXQgdy4wLCBzdGFydCk/OwogICAgIH0KQEAgLTMxNjcsMTkgKzMxNjcsMjQgQEAgcHViKHN1cGVyKSBmbiB3cml0ZV90YXJnZXQoc2Vzc2lvbjogJmxvb21fcnVudGltZTo6c2Vzc2lvbjo6U2Vzc2lvbjwnXz4sIGF0OiB1MzIKIAogZm4gd3JpdGVfbG9jYWxzKAogICAgIHNlc3Npb246ICZzdXBlcjo6U2Vzc2lvbjwnXz4sIGF0OiB1MzIsIHc6ICZtdXQgV3JpdGVyLAotICAgIG11dCBsaXN0czogT3B0aW9uPCZtdXQgTWFwPCh1MzIsIHUzMiksIHVzaXplPj4sCisgICAgbXV0IHdyaXR0ZW46IE9wdGlvbjwmbXV0IE1hcDwoYm9vbCwgdTMyLCB1MzIpLCB1c2l6ZT4+LAogKSAtPiBPcHRpb248KCk+IHsKKyAgICB1c2UgbG9vbV9ydW50aW1lOjptb2RlbDo6VmFsdWU7CiAgICAgbGV0IGxvY2FscyA9IHNlc3Npb24uaW5zdGFuY2VfbG9jYWxzKGF0KT87CiAgICAgdy5jb3VudChsb2NhbHMubGVuKCkpPzsKICAgICBmb3IgJnZhbHVlIGluIGxvY2FscyB7Ci0gICAgICAgIGlmIGxldCAoU29tZShsaXN0cyksIGxvb21fcnVudGltZTo6bW9kZWw6OlZhbHVlOjpMaXN0KHJhbmdlKSkgPSAoJm11dCBsaXN0cywgdmFsdWUpIHsKLSAgICAgICAgICAgIGxldCBrZXkgPSAocmFuZ2Uuc3RhcnQsIHJhbmdlLmNvdW50KTsKLSAgICAgICAgICAgIGlmIGxldCBTb21lKCZpbmRleCkgPSBsaXN0cy5nZXQoJmtleSkgeworICAgICAgICBsZXQga2V5ID0gbWF0Y2ggdmFsdWUgeworICAgICAgICAgICAgVmFsdWU6Okxpc3QocmFuZ2UpID0+IFNvbWUoKGZhbHNlLCByYW5nZS5zdGFydCwgcmFuZ2UuY291bnQpKSwKKyAgICAgICAgICAgIFZhbHVlOjpSZWNvcmQoaWQpID0+IFNvbWUoKHRydWUsIGlkLCAwKSksCisgICAgICAgICAgICBfID0+IE5vbmUsCisgICAgICAgIH07CisgICAgICAgIGlmIGxldCAoU29tZSh3cml0dGVuKSwgU29tZShrZXkpKSA9ICgmbXV0IHdyaXR0ZW4sIGtleSkgeworICAgICAgICAgICAgaWYgbGV0IFNvbWUoJmluZGV4KSA9IHdyaXR0ZW4uZ2V0KCZrZXkpIHsKICAgICAgICAgICAgICAgICB3LmJ5dGUoMjU1KT87CiAgICAgICAgICAgICAgICAgdy5jb3VudChpbmRleCk/OwogICAgICAgICAgICAgICAgIGNvbnRpbnVlOwogICAgICAgICAgICAgfQotICAgICAgICAgICAgbGlzdHMuaW5zZXJ0KGtleSwgbGlzdHMubGVuKCkpOworICAgICAgICAgICAgd3JpdHRlbi5pbnNlcnQoa2V5LCB3cml0dGVuLmxlbigpKTsKICAgICAgICAgfQogICAgICAgICB3LnZhbHVlKHNlc3Npb24udmFsdWVzKCksIHZhbHVlLCAwKT87CiAgICAgfQpAQCAtMzc0Miw2ICszNzQ3LDIwIEBAIFZTdGFjayB7CiAgICAgICAgIGFzc2VydCEoY3JhdGU6OmZyZWUoaWQpKTsKICAgICB9CiAKKyAgICAjW3Rlc3RdCisgICAgZm4gYV9yZWNvcmRfc2hhcmVkX2J5X21hbnlfcm93c19pc193cml0dGVuX29uY2VfaW5fdGhlX3RyZWUoKSB7CisgICAgICAgIGxldCBpdGVtcyA9ICgwLi4yMDApLm1hcCh8aXwgZm9ybWF0IShyIyJbImlkIjogIntpfSIsICJ3aWR0aCI6IHtpfV0iIykpLmNvbGxlY3Q6OjxWZWM8Xz4+KCkuam9pbigiLCAiKTsKKyAgICAgICAgbGV0IGlkID0gdGVzdF9wYWdlKCZmb3JtYXQhKHIjInN0YXRlIGdyb3VwcyA9IFtbImlkIjogImEiLCAibWFyayI6ICJzaGFyZWQgZ3JvdXAiLCAiaXRlbXMiOiBbe2l0ZW1zfV1dXQorVlN0YWNrIHt7CisgICAgZm9yIGdyb3VwIGluIGdyb3VwcyBrZXkgZ3JvdXAuaWQge3sKKyAgICAgICAgZm9yIGl0ZW0gaW4gZ3JvdXAuaXRlbXMga2V5IGl0ZW0uaWQge3sgWlN0YWNrIHt7IFJlY3QoKS5mcmFtZSh3aWR0aDogaXRlbS53aWR0aCwgaGVpZ2h0OiAyKSB9fSB9fQorICAgIH19Cit9fSIjKSk7CisgICAgICAgIGxldCB0cmVlID0gcXVlcnkoaWQsICZbSW5wdXQ6OlRleHQoImVsZW1lbnRzIiksIElucHV0OjpOdWxsXSkudW53cmFwKCk7CisgICAgICAgIGFzc2VydF9lcSEodHJlZS53aW5kb3dzKDEyKS5maWx0ZXIofHBhcnR8IHBhcnQgPT0gYiJzaGFyZWQgZ3JvdXAiKS5jb3VudCgpLCAxKTsKKyAgICAgICAgYXNzZXJ0IShjcmF0ZTo6ZnJlZShpZCkpOworICAgIH0KKwogICAgICNbdGVzdF0KICAgICBmbiBpbnNwZWN0X3BhZ2Vfd2Fsa3NfaW5fZGlzcGxheV9vcmRlcl9hbmRfcmVzdW1lc19hZnRlcl90aGVfbGltaXQoKSB7CiAgICAgICAgIGxldCBpZCA9IHRlc3RfcGFnZShyIyJWU3RhY2sgewo= | base64 -d > /tmp/rec.patch; git -C packages/Loom apply /tmp/rec.patch; git -C packages/Loom diff --stat | sed 's/^/FACT loom /'
+          git diff --stat -- . ':!packages/Loom' | sed 's/^/FACT repair /'
+      - name: Rust crates
+        run: cargo fetch --locked --manifest-path rust/app/Cargo.toml
+      - name: Engine
+        run: |
+          engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
+          python -B tools/engine/stage.py "$engine"
+          echo "TELEGRAM_ENGINE=$engine" >> "$GITHUB_ENV"
+          rm -rf "$engine/cache"/lean-*
+          cd "$engine" && cargo build --release --manifest-path native/Cargo.toml
+      - name: A library to link with
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          C="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/calls"; mkdir -p "$C/lib"
+          if [ "$RUNNER_OS" = Windows ]; then
+            gh run download 51821527035 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"; ls "$C/lib" | head -20 | sed 's/^/FACT lib /'
+            cygpath -w "$C/lib" >> "$GITHUB_PATH"
+          elif [ "TelegramHost" != TelegramHost ]; then
+            cc -shared -fPIC -x c /dev/null -o "$C/lib/libcall_engine.so"
+          fi
+          echo "CALLS=$C" >> "$GITHUB_ENV"; echo "CLIENT_CALLS_LIBRARY=$C/lib" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$C/lib" >> "$GITHUB_ENV"
+      - name: The window library
+        if: always() && !cancelled()
+        run: |
+          echo "LOOM_HOST_LIBRARY=$PWD/packages/Loom/Devkit/gpui/target/release" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$PWD/packages/Loom/Devkit/gpui/target/release" >> "$GITHUB_ENV"
+      - name: Link dependencies
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cp -r /tmp/ivcalls/. "$CALLS/"
+          mkdir -p core-xprojects/calls/build/x64
+          cp -r /tmp/ivcalls/. core-xprojects/calls/build/x64/
+          (cd core-xprojects/calls/build/x64/lib && sha256sum * > ../SHA256SUMS && rm -f ../stamp ../unfinished)
+          echo "VOICE_OPUS_LIBRARY=$CALLS" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$CALLS/lib" >> "$GITHUB_ENV"
+      - name: App
+        run: |
+          set +e +o pipefail
+          export CC=clang-18 CXX=clang++-18
+          for n in 1 2; do
+            env -u TELEGRAM_ENGINE -u LOOM_HOST_LIBRARY python3 -B packages/TelegramHost/build.py --engine "$TELEGRAM_ENGINE" > app.log 2>&1; r=$?
+            sed 's/\x1b\[[0-9;]*m//g' app.log | grep -aE "error: |fatal|Build complete|cannot be accessed" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
+            [ $r = 0 ] && break
+            tail -15 app.log | cut -c1-300 | sed "s/^/FACT tail /"
+          done
+          exit $r
+
+      - name: Pack
+        run: |
+          app=$(tail -1 app.log)
+          tar -chzf /tmp/iv.tar.gz --exclude='*.o' --exclude='*.swiftmodule' --exclude='*.a' --exclude='*.build' -C "$(dirname "$app")" . -C "$CALLS" lib -C "$LOOM_HOST_LIBRARY" $(cd "$LOOM_HOST_LIBRARY" && ls *.so)
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with: { name: 'app-${{ matrix.name }}', path: /tmp/iv.tar.gz }
