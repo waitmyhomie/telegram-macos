@@ -75,7 +75,7 @@ jobs:
         run: |
           C="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/calls"; mkdir -p "$C/lib"
           if [ "$RUNNER_OS" = Windows ]; then
-            gh run download 51821527035 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"; ls "$C/lib" | head -20 | sed 's/^/FACT lib /'
+            gh run download 51992690919 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"; ls "$C/lib" | head -20 | sed 's/^/FACT lib /'
             cygpath -w "$C/lib" >> "$GITHUB_PATH"
           fi
           echo "CALLS=$C" >> "$GITHUB_ENV"; echo "CLIENT_CALLS_LIBRARY=$C/lib" >> "$GITHUB_ENV"; echo "LD_LIBRARY_PATH=$C/lib" >> "$GITHUB_ENV"
