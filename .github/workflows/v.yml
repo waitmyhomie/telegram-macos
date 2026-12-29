@@ -1,7 +1,7 @@
 name: Verify packages
 on:
   push:
-    branches: [menu-keys-check3]
+    branches: [menu-keys-check4]
 env:
   CARGO_BUILD_JOBS: "4"
 permissions:
@@ -17,14 +17,8 @@ jobs:
       max-parallel: 8
       matrix:
         include:
-          - { name: with, ref: "5cbc8f4da3398d5b832f4fc486fc42773f9c94d0", os: ubuntu-24.04, package: TelegramHost, engine: "1", args: "" }
-          - { name: without, ref: "c9ba7dce18fd508ba3e1c57874547fceea740526", os: ubuntu-24.04, package: TelegramHost, engine: "1", args: "" }
           - { name: with, ref: "5cbc8f4da3398d5b832f4fc486fc42773f9c94d0", os: windows-2022, package: TelegramHost, engine: "1", args: "OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1" }
           - { name: without, ref: "c9ba7dce18fd508ba3e1c57874547fceea740526", os: windows-2022, package: TelegramHost, engine: "1", args: "OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1" }
-          - { name: with, ref: "5cbc8f4da3398d5b832f4fc486fc42773f9c94d0", os: ubuntu-24.04, package: PlatformServices, engine: "", args: "" }
-          - { name: without, ref: "c9ba7dce18fd508ba3e1c57874547fceea740526", os: ubuntu-24.04, package: PlatformServices, engine: "", args: "" }
-          - { name: with, ref: "5cbc8f4da3398d5b832f4fc486fc42773f9c94d0", os: windows-2022, package: PlatformServices, engine: "", args: "OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1" }
-          - { name: without, ref: "c9ba7dce18fd508ba3e1c57874547fceea740526", os: windows-2022, package: PlatformServices, engine: "", args: "OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 350
     defaults:
@@ -115,6 +109,7 @@ jobs:
           elif [ "$RUNNER_OS" = Windows ]; then
             F="$F -Xlinker /force:multiple -Xlinker $(cygpath -m "$LOOM_HOST_LIBRARY/loom_gpui.dll.lib")"
             cygpath -w "$LOOM_HOST_LIBRARY" >> "$GITHUB_PATH"
+            export PATH="$(cygpath -u "$LOOM_HOST_LIBRARY"):$(cygpath -u "$CALLS/lib"):$PATH"
             echo "LOOM_HOST_LIBRARY=$(cygpath -m "$LOOM_HOST_LIBRARY")" >> "$GITHUB_ENV"
           else F="$F -Xlinker $CALLS/lib/libdecoders.so"; fi
           echo "F=$F" >> "$GITHUB_ENV"
@@ -123,6 +118,7 @@ jobs:
             sed 's/\x1b\[[0-9;]*m//g' build.log | grep -aE "error:|undefined|cannot find|Build complete" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
             [ $r = 0 ] && break
             grep -aqE "\.swift:[0-9]+:[0-9]+: (.\[[0-9;]*m)*error" build.log && break
+            x=$(find .build/p -name loom-plans.exe | head -1); [ -n "$x" ] && { "$x" > x.log 2>&1; echo "FACT plans exit=$? $(head -c 300 x.log)"; }
             tail -12 build.log | cut -c1-300 | sed "s/^/FACT tail /"
           done
           exit $r
