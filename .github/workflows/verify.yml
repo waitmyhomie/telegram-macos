@@ -57,7 +57,7 @@ jobs:
           cd /d/t
           C=core-xprojects/calls/build/x64
           mkdir -p "$C/lib"
-          gh run download 51821527035 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"
+          gh run download 51992690919 -R "$GITHUB_REPOSITORY" -n calls-windows-2022 -D "$C/lib"
           gh run download 51941423495 -R "$GITHUB_REPOSITORY" -n calls-linux -D /d/ivcalls
           cp -r /d/ivcalls/include "$C/include"
           test -f "$C/include/third_party/opus/src/include/opus.h"
