@@ -25,7 +25,7 @@ enum StartMenuKeys {
         for (key, action) in (custom ?? keys).merging([.W: { [weak window] in window?.closeOrHide() }], uniquingKeysWith: { given, _ in given }) {
             window.set(key, .command, with: window) { event in
                 guard !Shortcuts.shared.belongsToCall(event), event.modifiers.isDisjoint(with: key == .Equal ? [.option, .control] : [.shift, .option, .control]) else { return .rejected }
-                action()
+                if key != .W || !event.isARepeat { action() }
                 return .invoked
             }
         }
