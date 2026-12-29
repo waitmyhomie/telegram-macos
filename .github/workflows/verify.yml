@@ -1,0 +1,28 @@
+name: Linters
+on:
+  push:
+    branches: [analytics-lint]
+permissions:
+  contents: read
+jobs:
+  lint:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: after, ref: "51dad44ea4169f9526322cd0e9c61a521af8223d" }
+          - { name: before, ref: "f091b65fe59bb72df2466e35ff00f6458631dcb3" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, ref: '${{ matrix.ref }}', fetch-depth: 2 }
+      - run: |
+          set +e
+          git fetch -q --depth 1 origin f091b65fe59bb72df2466e35ff00f6458631dcb3
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update -q --init --depth 1 -- packages/Loom
+          one() { python3 -B tools/$@ --ci > /tmp/$1.log 2>&1; echo "exit $?" >> /tmp/$1.log; }
+          for l in lint-portable lint-platform lint-libraries lint-platform-gates lint-screen-registrations lint-deps; do one $l & done; one lint-swift-size & one lint-native-ui --base f091b65fe59bb72df2466e35ff00f6458631dcb3 & wait
+          grep -H '^exit' /tmp/lint-*.log | sed 's/^/FACT E /'
+          grep -v '^    ' /tmp/lint-deps.log | sed 's/^/FACT /'; head -12 /tmp/lint-swift-size.log | cut -c1-200 | sed 's/^/FACT S /'
