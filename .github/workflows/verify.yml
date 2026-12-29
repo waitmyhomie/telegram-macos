@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: today, ref: "b8fcf5a1b90117c33ef93ee35fde67ff6a7d3230", ios: "8db26a48fea62d9f5cff6fd73783f1e74fdf487c" }
+          - { name: today, ref: "ce68b1637334c20508abf59be7a9a05ce721d77a", ios: "8db26a48fea62d9f5cff6fd73783f1e74fdf487c" }
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     defaults:
@@ -114,6 +114,11 @@ jobs:
           #endif
           '''
           open(p,'w').write(s)
+          q=sys.argv[1]+'/Sources/LoomUI/Portable/PortableHostedLayers.swift'; t=open(q).read()
+          d='    var pacesHostedStartsWhileScrolling: Bool {'
+          assert t.count(d)==1
+          if 'prioritizesScrollFrames' not in t+s:
+              open(q,'w').write(t.replace(d,'    var prioritizesScrollFrames: Bool { get { false } set {} }\n'+d))
           PROBE
           python3 /tmp/probe.py packages/Loom; git -C packages/Loom diff --stat | sed "s/^/FACT /"; git -C packages/Loom log -1 --format="FACT %H"
       - name: Rust crates
