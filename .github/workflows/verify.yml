@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: today, ref: "cce58488a99d859130e11c49cac83c8cf4dfa914", ios: "8db26a48fea62d9f5cff6fd73783f1e74fdf487c" }
+          - { name: today, ref: "b8fcf5a1b90117c33ef93ee35fde67ff6a7d3230", ios: "8db26a48fea62d9f5cff6fd73783f1e74fdf487c" }
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     defaults:
@@ -70,6 +70,52 @@ jobs:
           git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine third-party/td/td
       - name: More sources
         run: git submodule update --init --depth 1 -- third-party/widget-sandbox third-party/twidget submodules/libprisma submodules/tlottie submodules/tinyasr
+      - name: Print the state of the views
+        run: |
+          cat > /tmp/probe.py <<'PROBE'
+          import sys
+          p=sys.argv[1]+'/Sources/LoomUI/Portable/PortableLoomView.swift'; s=open(p).read()
+          a='        guard runtime.hasOpacity || runtime.document.hasScrollPaths else { return }\n        let id = ObjectIdentifier(view), known'
+          assert s.count(a)==1
+          s=s.replace(a,'        LoomProbe.start(self)\n'+a)
+          b='        let level = levels.reduce(1, *), previous = known?.reduce(1, *)\n'
+          assert s.count(b)==1
+          s=s.replace(b,b+'        LoomProbe.say("follow \\(element.style.id) \\(element.style.image) levels=\\(levels) known=\\(String(describing: known)) alpha=\\(view.alphaValue) shown=\\(view.shownOpacity)")\n')
+          c='        guard followedOpacity.removeValue(forKey: ObjectIdentifier(view))?.view === view else { return }\n'
+          assert s.count(c)==1
+          s=s.replace(c,c+'        LoomProbe.say("reset \\(view.frame)")\n')
+          s+='''
+          #if os(Linux) || os(Windows)
+          import Foundation
+          enum LoomProbe {
+              nonisolated(unsafe) static var began = false
+              static func say(_ text: String) { FileHandle.standardError.write(Data("PROBE \\(Int(ProcessInfo.processInfo.systemUptime * 1000)) \\(text)\\n".utf8)) }
+              static func start(_ view: LoomHostView) {
+                  guard !began else { return }
+                  began = true
+                  weak var from = view
+                  func turn() {
+                      DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                          var top = from
+                          while let above = top?.superview { top = above }
+                          if let top { say("tree"); walk(top, 0) }
+                          turn()
+                      }
+                  }
+                  turn()
+              }
+              static func walk(_ view: LoomHostView, _ depth: Int) {
+                  guard depth < 16, view.frame.width > 40, view.frame.height > 40 else { return }
+                  let page = view as? LoomView
+                  say(String(repeating: " ", count: depth) + "\\(type(of: view)) \\(view.frame) a=\\(view.alphaValue) s=\\(view.shownOpacity) h=\\(view.isHidden) f=\\(view.isFading) ids=\\(page?.runtime.root.children.prefix(3).map(\\.style.id) ?? []) n=\\(page?.runtime.root.children.count ?? 0)")
+                  for child in view.subviews { walk(child, depth + 1) }
+              }
+          }
+          #endif
+          '''
+          open(p,'w').write(s)
+          PROBE
+          python3 /tmp/probe.py packages/Loom; git -C packages/Loom diff --stat | sed "s/^/FACT /"; git -C packages/Loom log -1 --format="FACT %H"
       - name: Rust crates
         run: cargo fetch --locked --manifest-path rust/app/Cargo.toml
       - name: Engine
