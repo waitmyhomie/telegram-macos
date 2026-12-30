@@ -1,7 +1,7 @@
 name: Verify packages
 on:
   push:
-    branches: [pip-check-old]
+    branches: [pip-media]
 env:
   CARGO_BUILD_JOBS: "4"
 permissions:
@@ -17,8 +17,10 @@ jobs:
       max-parallel: 8
       matrix:
         include:
-          - { name: with, ref: "9024fc379d1eb52231eff54d07de06f5aa317c05", os: ubuntu-24.04, package: TelegramHost, engine: "1", args: "" }
-          - { name: without, ref: "076c633e424f349d954392d847439302fb9ba003", os: ubuntu-24.04, package: TelegramHost, engine: "1", args: "" }
+          - { name: with-1, ref: "9024fc379d1eb52231eff54d07de06f5aa317c05", os: ubuntu-24.04, package: TelegramHost, engine: "1", args: "" }
+          - { name: without-1, ref: "076c633e424f349d954392d847439302fb9ba003", os: ubuntu-24.04, package: TelegramHost, engine: "1", args: "" }
+          - { name: with-2, ref: "9024fc379d1eb52231eff54d07de06f5aa317c05", os: ubuntu-24.04, package: TelegramHost, engine: "1", args: "" }
+          - { name: without-2, ref: "076c633e424f349d954392d847439302fb9ba003", os: ubuntu-24.04, package: TelegramHost, engine: "1", args: "" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 350
     defaults:
@@ -143,7 +145,11 @@ jobs:
       - name: Test
         run: |
           set +e +o pipefail
-          P=packages/${{ matrix.package }}; bad=0
-          one() { timeout $1 swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "$2" > one.log 2>&1; r=$?; echo "FACT CLASS $2 exit=$r $(grep -aoE "Executed [1-9][0-9]* tests?, with.*failures?" one.log | sed 's/ (.*//' | sort -u | tr '\n' ';')"; [ $r = 0 ] || { bad=1; grep -aE "error:|Fatal|crashed" one.log | cut -c1-320 | sort -u | head -40 | sed 's/^/FACT    /'; }; }
-          for c in $(swift test list --skip-build --package-path $P --scratch-path .build/p $F 2>/dev/null | tr -d '\r' | grep -oE "^[A-Za-z]+\.[A-Za-z0-9]+" | sort -u); do echo $c >> all.txt; one 300 "$c/"; done
-          echo "FACT classes $(cat all.txt | wc -l)"; [ -s all.txt ] || bad=1; exit $bad
+          P=packages/TelegramHost; C=TelegramTests.AccountMediaTests
+          swift test list --skip-build --package-path $P --scratch-path .build/p $F 2>/dev/null | tr -d '\r' | grep "^$C/" | sort -u > all.txt; echo "FACT tests $(wc -l < all.txt)"
+          whole() { b=$(date +%s); timeout -k 10 1200 swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "$C/" > w.log 2>&1; r=$?; echo "FACT WHOLE $1 exit=$r seconds=$(($(date +%s)-b)) $(grep -aoE "Executed [1-9][0-9]* tests?, with.*failures?" w.log | tail -1)"
+            grep -aE "^Test Case .*(passed|failed) \(" w.log | sed -E "s/Test Case '([^']*)' (passed|failed) \(([0-9.]+).*/\3 \2 \1/" | sort -rn | head -6 | sed "s/^/FACT SLOW $1 /"
+            [ $r = 124 ] || [ $r = 137 ] && grep -aE "^Test Case .* started" w.log | tail -1 | sed "s/^/FACT HANGS $1 /"; }
+          whole 1
+          for n in 1 2; do while read t; do b=$(date +%s); timeout -k 10 120 swift test --skip-build --package-path $P --scratch-path .build/p $F --filter "$t\$" > o.log 2>&1 < /dev/null; r=$?; echo "FACT ONE $n exit=$r seconds=$(($(date +%s)-b)) ${t#*/} $(grep -aoE "Executed [0-9]+ tests?, with.*failures?" o.log | tail -1)"; done < all.txt; done
+          whole 2; whole 3; exit 0
