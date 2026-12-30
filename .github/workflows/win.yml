@@ -71,7 +71,7 @@ jobs:
         run: |
           set +e +o pipefail
           cd /d/t
-          for n in 1; do
+          for n in 1 2 3; do
             python -B packages/TelegramHost/build.py --engine D:/e --scratch D:/b > /d/app.log 2>&1; r=$?
             sed 's/\x1b\[[0-9;]*m//g' /d/app.log | grep -aE "error: |fatal|Build complete|too long" | grep -v "SwiftCompile normal" | sort -u | cut -c1-400 | sed "s/^/FACT $n /" | head -40
             [ $r = 0 ] && break
