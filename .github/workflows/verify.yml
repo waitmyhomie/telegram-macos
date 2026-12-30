@@ -87,7 +87,7 @@ jobs:
           PATCH
           git log -1 --format="FACT %H"; git diff | sed 's/^/FACT /'
       - name: Rust crates
-        run: cargo fetch --locked --manifest-path rust/app/Cargo.toml
+        run: cargo fetch --manifest-path rust/app/Cargo.toml && git diff --stat -- rust/Cargo.lock | sed "s/^/FACT /"
       - name: Engine
         run: |
           engine="$(python -c 'import os,pathlib;print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve().as_posix())')/e"
