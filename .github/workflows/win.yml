@@ -34,7 +34,7 @@ jobs:
           git submodule update --init --depth 1 -- packages/Loom submodules/tg_owt submodules/tgcalls submodules/tlottie submodules/tinyasr third-party/widget-sandbox third-party/twidget submodules/libprisma
           rm -rf submodules/telegram-ios
           git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
-          git -C submodules/telegram-ios checkout -q 3424044f5e30f889be71d1c5f54e7dd8f7614a12
+          git -C submodules/telegram-ios checkout -q 5f7947b46c000cf58a7e8960cf1ceb45c7fda9f6
           git -C submodules/telegram-ios submodule update --init --depth 1 -- third-party/mtproto-engine third-party/td/td
           choco install -y --no-progress nasm make > /dev/null; python -m pip install -q meson ninja
           echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
