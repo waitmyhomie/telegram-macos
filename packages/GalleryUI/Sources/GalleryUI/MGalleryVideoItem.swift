@@ -91,7 +91,7 @@ class MGalleryVideoItem: MGalleryItem {
         isPausedGlobalPlayer = APController.current(context)?.pause() ?? false
         playbackRetention.appeared()
         keepPlayer()
-        if !staysPaused { playback.play(startTime) }
+        playback.play(startTime)
         playback.activate()
         startTime = 0
         updateMagnifyDisposable.set((magnify.get() |> distinctUntilChanged |> deliverOnMainQueue).start(next: { [weak self] _ in
