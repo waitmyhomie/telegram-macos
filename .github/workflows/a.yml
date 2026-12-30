@@ -1,7 +1,7 @@
 name: Build the app
 on:
   push:
-    branches: [pip-check]
+    branches: [pip-check-old]
 permissions:
   contents: read
   actions: read
@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: pip-with, ref: "34b5382eb1bca0794fd517175de2b3ca6623bb54" }
-          - { name: pip-without, ref: "c6cdb376e3315546585e6a41776ed8b7976bda72" }
+          - { name: pip-with, ref: "9024fc379d1eb52231eff54d07de06f5aa317c05" }
+          - { name: pip-without, ref: "076c633e424f349d954392d847439302fb9ba003" }
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     defaults:

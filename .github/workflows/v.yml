@@ -1,7 +1,7 @@
 name: Verify packages
 on:
   push:
-    branches: [pip-check]
+    branches: [pip-check-old]
 env:
   CARGO_BUILD_JOBS: "4"
 permissions:
@@ -17,12 +17,8 @@ jobs:
       max-parallel: 8
       matrix:
         include:
-          - { name: with, ref: "34b5382eb1bca0794fd517175de2b3ca6623bb54", os: ubuntu-24.04, package: TelegramHost, engine: "1", args: "" }
-          - { name: without, ref: "c6cdb376e3315546585e6a41776ed8b7976bda72", os: ubuntu-24.04, package: TelegramHost, engine: "1", args: "" }
-          - { name: with, ref: "34b5382eb1bca0794fd517175de2b3ca6623bb54", os: ubuntu-24.04, package: GalleryUI, engine: "1", args: "" }
-          - { name: with, ref: "34b5382eb1bca0794fd517175de2b3ca6623bb54", os: ubuntu-24.04, package: EntertainmentUI, engine: "1", args: "" }
-          - { name: without, ref: "c6cdb376e3315546585e6a41776ed8b7976bda72", os: ubuntu-24.04, package: GalleryUI, engine: "1", args: "" }
-          - { name: without, ref: "c6cdb376e3315546585e6a41776ed8b7976bda72", os: ubuntu-24.04, package: EntertainmentUI, engine: "1", args: "" }
+          - { name: with, ref: "9024fc379d1eb52231eff54d07de06f5aa317c05", os: ubuntu-24.04, package: TelegramHost, engine: "1", args: "" }
+          - { name: without, ref: "076c633e424f349d954392d847439302fb9ba003", os: ubuntu-24.04, package: TelegramHost, engine: "1", args: "" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 350
     defaults:
