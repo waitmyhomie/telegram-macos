@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: four, ref: "a31744904fc6b9af387526d62b278e333e29231b", ios: "8db26a48fea62d9f5cff6fd73783f1e74fdf487c", loom: "965077eb19f5c1df96010e6ab99120c7385f04d3" }
+          - { name: four, ref: "77e9314caa34cc9f32e8f77e57e677c7bc594ceb", ios: "5f7947b46c000cf58a7e8960cf1ceb45c7fda9f6", loom: "965077eb19f5c1df96010e6ab99120c7385f04d3" }
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     defaults:
@@ -74,17 +74,6 @@ jobs:
         run: |
           cd packages/Loom
           if [ -n "${{ matrix.loom }}" ]; then git fetch -q --depth 1 https://github.com/TelegramMessenger/Loom.git ${{ matrix.loom }} && git checkout -q FETCH_HEAD; fi
-          python3 - <<'PATCH'
-          import pathlib
-          p=pathlib.Path('Sources/LoomUI/Portable/PageHosting.swift'); t=p.read_text()
-          a='let mounted = pageSlots.mounts[id]?.element ?? runtime.projectedElement(instance: id)'
-          if a in t: p.write_text(t.replace(a,'let mounted = hostsControl(id) ? pageSlots.mounts[id]?.element : runtime.projectedElement(instance: id)'))
-          q=pathlib.Path('Sources/LoomUI/Portable/PortableHostedLayers.swift'); t=q.read_text(); v=pathlib.Path('Sources/LoomUI/Portable/PortableLoomView.swift').read_text()
-          d='    var pacesHostedStartsWhileScrolling: Bool {'
-          if 'prioritizesScrollFrames' not in t+v:
-              assert t.count(d)==1
-              q.write_text(t.replace(d,'    var prioritizesScrollFrames: Bool { get { false } set {} }\n'+d))
-          PATCH
           git log -1 --format="FACT %H"; git diff | sed 's/^/FACT /'
       - name: Rust crates
         run: cargo fetch --manifest-path rust/app/Cargo.toml && git diff --stat -- rust/Cargo.lock | sed "s/^/FACT /"
